@@ -1,0 +1,9 @@
+namespace app;
+
+/// Native macOS CGEventTap Hyper Key remapper service (linked from `app/native/hyper_mac.m`).
+extern service HyperHost {
+    fn is_trusted() -> u64 = "bloodcast_hyper_is_trusted"
+    fn prompt_trust() -> u64 = "bloodcast_hyper_prompt_trust"
+    fn is_active() -> u64 = "bloodcast_hyper_is_active"
+    fn set_key(key_code: u64) -> u64 = "bloodcast_hyper_set_key"
+}

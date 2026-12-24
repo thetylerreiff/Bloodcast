@@ -115,6 +115,8 @@ pub enum OsAction {
     RunWindowCommand { cmd: core.WindowCommandID }
     ApplyWindowLayout { layout: core.WindowLayout }
     EnterWindowRoom { room: core.WindowRoom }
+    SyncHyperKey
+    RequestAccessibilityPermission
     RunAppleShortcut { name: str }
     RefreshOpenWindows
     FocusWindow { app_name: str, window_index: u64 }
@@ -222,6 +224,8 @@ pub enum Msg {
     // Settings mutations
     SetAppearance { mode: core.AppearanceMode }
     SetHotkey { hotkey: str }
+    SetHyperKey { source: core.HyperKeySource }
+    RequestAccessibilityPermission
     ToggleCompactMode
     ToggleAutoPaste
     ToggleHideOnBlur
@@ -336,6 +340,9 @@ pub struct BloodcastApp {
     pub needs_focus_search: bool
     pub needs_scroll_sync: bool
     pub background_warmed: bool
+    pub hyper_key_trusted: bool
+    pub hyper_key_active: bool
+    pub hyper_capslock_remapped: bool
     pub live_date_iso: str
     pub live_time_hms: str
     pub live_uuid: str
@@ -449,6 +456,9 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         needs_focus_search: true
         needs_scroll_sync: false
         background_warmed: false
+        hyper_key_trusted: false
+        hyper_key_active: false
+        hyper_capslock_remapped: false
         live_date_iso: "2026-12-24"
         live_time_hms: "12:00:00"
         live_uuid: core.format_uuid_v4(0x5241_4e44_4f4d_3031u64, 0x424c_4f4f_4443_4153u64)
@@ -2122,6 +2132,17 @@ pub fn update_state(mut s: BloodcastApp, move msg: Msg) -> bool {
             s.settings.hotkey = hotkey
             s.pending_actions.push(OsAction.SaveSettings)
             s.palette.status_message = "Global hotkey set to ${s.settings.hotkey}"
+            false
+        }
+        Msg.SetHyperKey { source } => {
+            s.settings.hyper_key = source
+            s.pending_actions.push(OsAction.SaveSettings)
+            s.pending_actions.push(OsAction.SyncHyperKey)
+            s.palette.status_message = "Hyper Key set to ${core.hyper_key_label(source)}"
+            false
+        }
+        Msg.RequestAccessibilityPermission => {
+            s.pending_actions.push(OsAction.RequestAccessibilityPermission)
             false
         }
         Msg.ToggleCompactMode => {

@@ -74,6 +74,17 @@ pub fn reveal_macos_file(path: str) -> bool needs { std.sys.Process } {
     run_cmd_capture("/usr/bin/open", ["-R", path.clone()], 5_000_000_000u64).ok
 }
 
+/// Remap physical Caps Lock -> F18 via macOS `hidutil` so Caps Lock acts as a holdable Hyper key
+/// without toggling the Caps Lock LED (restores cleanly when `enable` is false).
+pub fn configure_capslock_hyper_hidutil(enable: bool) -> bool needs { std.sys.Process } {
+    let payload = if enable {
+        r#"{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":30064771129,"HIDKeyboardModifierMappingDst":30064771181}]}"#
+    } else {
+        r#"{"UserKeyMapping":[]}"#
+    }
+    run_cmd_capture("/usr/bin/hidutil", ["property", "--set", payload], 3_000_000_000u64).ok
+}
+
 pub fn move_macos_to_trash(path: str) -> bool needs { std.sys.Process } {
     let esc = escape_applescript_str(path)
     run_osascript("tell application \"Finder\" to delete POSIX file \"${esc}\"", 8_000_000_000u64).ok

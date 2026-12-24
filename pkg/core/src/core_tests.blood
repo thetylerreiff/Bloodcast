@@ -237,6 +237,11 @@ test "hotkey parser uuid v4 formatter and usage layout room persistence" {
     assert normalize_quick_hotkey("Hyper+G") == .Some("Hyper+G")
 
     let st = Settings.defaults()
+    assert st.hyper_key == HyperKeySource.Disabled
+    assert hyper_key_tap_code(HyperKeySource.RightCommand) == 54u64
+    assert hyper_key_tap_code(HyperKeySource.CapsLock) == 57u64
+    assert hyper_key_tap_code(HyperKeySource.RightOption) == 61u64
+    assert hyper_key_tap_code(HyperKeySource.RightControl) == 62u64
     assert st.set_app_hotkey(AppHotkey {
         entry_id: "app:/Applications/Safari.app"
         name: "Safari"

@@ -248,9 +248,15 @@ test "daily-driver polish: blur auto-hide, hotkey presets, auto-paste, aliases, 
     let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
     assert s.palette_visible
 
-    // Hotkey customization supports Command+Space and Hyper+key app quick-launch hotkeys
+    // Hotkey customization supports Command+Space, physical Hyper Key remap, and Hyper+key app quick-launch hotkeys
     let _ = update_state(mut s, Msg.SetHotkey { hotkey: "Command+Space" })
     assert s.settings.hotkey == "Command+Space"
+
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.SetHyperKey { source: core.HyperKeySource.RightCommand })
+    assert s.settings.hyper_key == core.HyperKeySource.RightCommand
+    assert s.pending_actions.contains(OsAction.SaveSettings)
+    assert s.pending_actions.contains(OsAction.SyncHyperKey)
 
     s.installed_apps.push(core.AppEntry {
         id: "app:/Applications/Safari.app"

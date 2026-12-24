@@ -104,6 +104,36 @@ priv fn draw_settings_general(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, 
         }
         v.text("hk_note", "Tip: for Command+Space, disable Spotlight's shortcut in macOS System Settings -> Keyboard -> Keyboard Shortcuts -> Spotlight.", sub_st)
     }
+    v.col("sg_hyper", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.row("hyp_top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("t", "Hyper Key (⌃⌥⇧⌘)", title_st)
+                v.text("s", "Remap a physical key to Hyper system-wide so Hyper+Key launches apps from anywhere", sub_st)
+            }
+            let badge_lbl = if s.settings.hyper_key == core.HyperKeySource.Disabled {
+                "Off"
+            } else if s.hyper_key_active {
+                "Active (${core.hyper_key_label(s.settings.hyper_key)})"
+            } else {
+                "Needs Accessibility"
+            }
+            draw_keycap(mut v, "hyp_st", badge_lbl, dark)
+        }
+        v.row("hyp_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.button_styled("hk_off", "Off", v.style(style_bar_pill(s.settings.hyper_key == core.HyperKeySource.Disabled, dark)), Msg.SetHyperKey { source: core.HyperKeySource.Disabled })
+            v.button_styled("hk_rcmd", "Right Cmd", v.style(style_bar_pill(s.settings.hyper_key == core.HyperKeySource.RightCommand, dark)), Msg.SetHyperKey { source: core.HyperKeySource.RightCommand })
+            v.button_styled("hk_caps", "Caps Lock", v.style(style_bar_pill(s.settings.hyper_key == core.HyperKeySource.CapsLock, dark)), Msg.SetHyperKey { source: core.HyperKeySource.CapsLock })
+            v.button_styled("hk_ropt", "Right Opt", v.style(style_bar_pill(s.settings.hyper_key == core.HyperKeySource.RightOption, dark)), Msg.SetHyperKey { source: core.HyperKeySource.RightOption })
+            v.button_styled("hk_rctl", "Right Ctrl", v.style(style_bar_pill(s.settings.hyper_key == core.HyperKeySource.RightControl, dark)), Msg.SetHyperKey { source: core.HyperKeySource.RightControl })
+            v.button_styled("hk_rshf", "Right Shift", v.style(style_bar_pill(s.settings.hyper_key == core.HyperKeySource.RightShift, dark)), Msg.SetHyperKey { source: core.HyperKeySource.RightShift })
+        }
+        if s.settings.hyper_key != core.HyperKeySource.Disabled && !s.hyper_key_active {
+            v.row("hyp_perm", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("p_txt", "macOS Accessibility permission is required for the system-wide Hyper Key tap.", sub_st)
+                v.button_styled("p_btn", "Grant Accessibility", v.style(style_primary_btn()), Msg.RequestAccessibilityPermission)
+            }
+        }
+    }
     v.row("sg_blur", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
         v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
             v.text("t", "Auto-Hide on Focus Loss", title_st)

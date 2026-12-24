@@ -15,6 +15,40 @@ pub enum EscapeBehavior {
     CloseAndPopToRoot
 }
 
+/// Physical key remapped system-wide to Hyper (`⌃⌥⇧⌘`), just like Raycast's Hyper Key.
+@derive(Copy, Eq, std.Json)
+pub enum HyperKeySource {
+    Disabled
+    RightCommand
+    CapsLock
+    RightOption
+    RightControl
+    RightShift
+}
+
+pub fn hyper_key_label(src: HyperKeySource) -> str {
+    match src {
+        HyperKeySource.Disabled => "Off"
+        HyperKeySource.RightCommand => "Right Cmd"
+        HyperKeySource.CapsLock => "Caps Lock"
+        HyperKeySource.RightOption => "Right Opt"
+        HyperKeySource.RightControl => "Right Ctrl"
+        HyperKeySource.RightShift => "Right Shift"
+    }
+}
+
+/// Hardware virtual keycode consumed by the macOS CGEventTap Hyper Key remapper (`0` = disabled).
+pub fn hyper_key_tap_code(src: HyperKeySource) -> u64 {
+    match src {
+        HyperKeySource.Disabled => 0u64
+        HyperKeySource.RightCommand => 54u64
+        HyperKeySource.CapsLock => 57u64
+        HyperKeySource.RightOption => 61u64
+        HyperKeySource.RightControl => 62u64
+        HyperKeySource.RightShift => 60u64
+    }
+}
+
 /// Per-app or per-command global quick-launch hotkey (e.g. `Hyper+S` -> Safari).
 @derive(std.Json, Eq)
 pub struct AppHotkey {
@@ -44,6 +78,7 @@ pub struct Settings {
     pub hidden_ids: Vec<str>
     pub aliases: Map<str, str>
     pub app_hotkeys: Vec<AppHotkey> = []
+    pub hyper_key: HyperKeySource = HyperKeySource.Disabled
 }
 
 /// Decoded macOS global hotkey keycode + modifier flags (pure, independent of `ui`).
@@ -234,6 +269,7 @@ pub fn Settings.defaults() -> Settings {
         hidden_ids: []
         aliases: Map.new()
         app_hotkeys: []
+        hyper_key: HyperKeySource.Disabled
     }
 }
 

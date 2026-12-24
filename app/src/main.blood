@@ -212,7 +212,23 @@ priv fn resolve_api_key(s: BloodcastApp) -> str needs { std.sys.Env } {
     }
 }
 
-priv fn drain_os_actions(mut s: BloodcastApp, host: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+priv fn sync_hyper_key_runtime(mut s: BloodcastApp) needs { std.sys.Process, HyperHost } {
+    let want_caps = s.settings.hyper_key == core.HyperKeySource.CapsLock
+    if want_caps && !s.hyper_capslock_remapped {
+        if configure_capslock_hyper_hidutil(true) {
+            s.hyper_capslock_remapped = true
+        }
+    } else if !want_caps && s.hyper_capslock_remapped {
+        let _ = configure_capslock_hyper_hidutil(false)
+        s.hyper_capslock_remapped = false
+    }
+    let code = core.hyper_key_tap_code(s.settings.hyper_key)
+    let _ = HyperHost.set_key(code)
+    s.hyper_key_trusted = HyperHost.is_trusted() != 0u64
+    s.hyper_key_active = HyperHost.is_active() != 0u64
+}
+
+priv fn drain_os_actions(mut s: BloodcastApp, host: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, ui.WindowHost, HyperHost } {
     if s.pending_actions.is_empty() {
         return
     }
@@ -291,6 +307,12 @@ priv fn drain_os_actions(mut s: BloodcastApp, host: u64) needs { std.sys.Env, st
                 let (d_iso, t_hms) = native_date_and_time()
                 s.live_date_iso = move d_iso
                 s.live_time_hms = move t_hms
+                // If Hyper Key is configured and waiting on Accessibility grant, auto-activate once granted
+                if s.settings.hyper_key != core.HyperKeySource.Disabled && !s.hyper_key_active {
+                    if HyperHost.is_trusted() != 0u64 {
+                        sync_hyper_key_runtime(mut s)
+                    }
+                }
                 // Zero-subprocess in-process NSPasteboard read; only inspect frontmost app if clipboard changed
                 let pb_opt = if host != 0u64 { ui.engine.host_clipboard_read(host) } else { read_macos_pasteboard() }
                 if pb_opt is .Some(pb) && !pb.is_empty() && pb != s.last_pasteboard {
@@ -342,6 +364,18 @@ priv fn drain_os_actions(mut s: BloodcastApp, host: u64) needs { std.sys.Env, st
             OsAction.EnterWindowRoom { room } => {
                 let res = enter_macos_window_room(room, s.settings.window_gap)
                 s.palette.status_message = res.output
+            }
+            OsAction.SyncHyperKey => {
+                sync_hyper_key_runtime(mut s)
+            }
+            OsAction.RequestAccessibilityPermission => {
+                let trusted = HyperHost.prompt_trust() != 0u64
+                s.hyper_key_trusted = trusted
+                if trusted {
+                    sync_hyper_key_runtime(mut s)
+                } else {
+                    let _ = open_macos_target("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                }
             }
             OsAction.RunAppleShortcut { name } => {
                 let res = run_macos_shortcut(name)
@@ -653,55 +687,62 @@ priv fn sync_scene_scroll(mut scene: ui.Scene<Msg>, target: ScrollTarget) -> boo
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let state = bootstrap_app()
-        provide { ui.WindowHost } {
-            let runner = ui.app.Runner.open<WinId, Msg>()
-            runner.set_quit_policy(ui.app.QuitPolicy.Explicit)
-            defer runner.close()
-            let configured_host: u64 = 0
-            let was_visible = true
-            let was_dark = is_dark_theme(state.settings.appearance)
-            let active_hotkey = state.settings.hotkey.clone()
-            let active_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
-            while runner.next(mut state, describe_shell, draw_window, on_message) {
-                let h = runner.window_handle(WinId.Palette)
-                let now_dark = is_dark_theme(state.settings.appearance)
-                if h != 0u64 && h != configured_host {
-                    configured_host = h
-                    was_dark = now_dark
-                    active_hotkey = state.settings.hotkey.clone()
-                    active_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
-                    configure_palette_host(h, now_dark, state)
-                } else if h != 0u64 {
-                    if now_dark != was_dark {
+        provide { HyperHost } {
+            let state = bootstrap_app()
+            sync_hyper_key_runtime(mut state)
+            provide { ui.WindowHost } {
+                let runner = ui.app.Runner.open<WinId, Msg>()
+                runner.set_quit_policy(ui.app.QuitPolicy.Explicit)
+                defer runner.close()
+                let configured_host: u64 = 0
+                let was_visible = true
+                let was_dark = is_dark_theme(state.settings.appearance)
+                let active_hotkey = state.settings.hotkey.clone()
+                let active_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
+                while runner.next(mut state, describe_shell, draw_window, on_message) {
+                    let h = runner.window_handle(WinId.Palette)
+                    let now_dark = is_dark_theme(state.settings.appearance)
+                    if h != 0u64 && h != configured_host {
+                        configured_host = h
                         was_dark = now_dark
-                        apply_palette_glass(h, now_dark)
-                    }
-                    if state.settings.hotkey != active_hotkey {
                         active_hotkey = state.settings.hotkey.clone()
-                        register_configured_hotkey(h, active_hotkey)
+                        active_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
+                        configure_palette_host(h, now_dark, state)
+                    } else if h != 0u64 {
+                        if now_dark != was_dark {
+                            was_dark = now_dark
+                            apply_palette_glass(h, now_dark)
+                        }
+                        if state.settings.hotkey != active_hotkey {
+                            active_hotkey = state.settings.hotkey.clone()
+                            register_configured_hotkey(h, active_hotkey)
+                        }
+                        let now_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
+                        if now_app_hks != active_app_hks {
+                            active_app_hks = move now_app_hks
+                            register_app_hotkeys(h, state.settings.app_hotkeys.view_of())
+                        }
                     }
-                    let now_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
-                    if now_app_hks != active_app_hks {
-                        active_app_hks = move now_app_hks
-                        register_app_hotkeys(h, state.settings.app_hotkeys.view_of())
+                    if h != 0u64 && !state.palette_visible && was_visible {
+                        // Hide immediately before draining `open` so the launched app takes clean focus
+                        let _ = ui.WindowHost.set_visible(h, 0u64)
+                    } else if h != 0u64 && state.palette_visible && !was_visible {
+                        let is_compact = state.settings.compact_mode && state.palette.mode == core.PaletteMode.Launcher && state.palette.query.is_empty()
+                        center_palette_on_pointer(h, is_compact)
                     }
+                    was_visible = state.palette_visible
+                    if state.palette_visible && state.needs_scroll_sync {
+                        state.needs_scroll_sync = false
+                        let _ = sync_palette_scroll(mut runner, state)
+                    }
+                    drain_os_actions(mut state, h)
                 }
-                if h != 0u64 && !state.palette_visible && was_visible {
-                    // Hide immediately before draining `open` so the launched app takes clean focus
-                    let _ = ui.WindowHost.set_visible(h, 0u64)
-                } else if h != 0u64 && state.palette_visible && !was_visible {
-                    let is_compact = state.settings.compact_mode && state.palette.mode == core.PaletteMode.Launcher && state.palette.query.is_empty()
-                    center_palette_on_pointer(h, is_compact)
-                }
-                was_visible = state.palette_visible
-                if state.palette_visible && state.needs_scroll_sync {
-                    state.needs_scroll_sync = false
-                    let _ = sync_palette_scroll(mut runner, state)
-                }
-                drain_os_actions(mut state, h)
+                drain_os_actions(mut state, 0u64)
             }
-            drain_os_actions(mut state, 0u64)
+            let _ = HyperHost.set_key(0u64)
+            if state.hyper_capslock_remapped {
+                let _ = configure_capslock_hyper_hidutil(false)
+            }
         }
         0u8
     }
