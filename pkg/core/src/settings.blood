@@ -15,6 +15,15 @@ pub enum EscapeBehavior {
     CloseAndPopToRoot
 }
 
+/// Per-app or per-command global quick-launch hotkey (e.g. `Hyper+S` -> Safari).
+@derive(std.Json, Eq)
+pub struct AppHotkey {
+    pub entry_id: str
+    pub name: str
+    pub target: str
+    pub shortcut: str
+}
+
 /// Portable user preferences persisted to `settings.json` (zero secrets/capabilities).
 @derive(std.Json, Eq)
 pub struct Settings {
@@ -34,6 +43,7 @@ pub struct Settings {
     pub favorites: Vec<str>
     pub hidden_ids: Vec<str>
     pub aliases: Map<str, str>
+    pub app_hotkeys: Vec<AppHotkey> = []
 }
 
 /// Decoded macOS global hotkey keycode + modifier flags (pure, independent of `ui`).
@@ -46,33 +56,158 @@ pub struct HotkeySpec {
     pub shift: bool
 }
 
-/// Curated safe macOS global hotkey presets (avoiding Spotlight's Command+Space by default).
+/// Curated macOS global launcher hotkey presets (including Command+Space and Hyper+Space).
 pub fn hotkey_presets() -> Vec<str> {
     [
+        "Command+Space"
         "Option+Space"
         "Control+Space"
         "Option+Command+Space"
         "Shift+Option+Space"
         "Control+Option+Space"
+        "Hyper+Space"
     ]
 }
 
-/// Parse a human-readable hotkey string (e.g. `"Option+Space"`, `"Control+Option+Space"`).
+/// Map a key token (case-insensitive) to its macOS Carbon virtual keycode (`kVK_ANSI_*`).
+pub fn key_name_to_macos_keycode(raw: str) -> Option<u64> {
+    let k = ascii_fold(raw.trim())
+    match k {
+        "space" => .Some(49u64)
+        "return" | "enter" => .Some(36u64)
+        "tab" => .Some(48u64)
+        "escape" | "esc" => .Some(53u64)
+        "a" => .Some(0u64)
+        "s" => .Some(1u64)
+        "d" => .Some(2u64)
+        "f" => .Some(3u64)
+        "h" => .Some(4u64)
+        "g" => .Some(5u64)
+        "z" => .Some(6u64)
+        "x" => .Some(7u64)
+        "c" => .Some(8u64)
+        "v" => .Some(9u64)
+        "b" => .Some(11u64)
+        "q" => .Some(12u64)
+        "w" => .Some(13u64)
+        "e" => .Some(14u64)
+        "r" => .Some(15u64)
+        "y" => .Some(16u64)
+        "t" => .Some(17u64)
+        "1" => .Some(18u64)
+        "2" => .Some(19u64)
+        "3" => .Some(20u64)
+        "4" => .Some(21u64)
+        "6" => .Some(22u64)
+        "5" => .Some(23u64)
+        "=" => .Some(24u64)
+        "9" => .Some(25u64)
+        "7" => .Some(26u64)
+        "-" => .Some(27u64)
+        "8" => .Some(28u64)
+        "0" => .Some(29u64)
+        "]" => .Some(30u64)
+        "o" => .Some(31u64)
+        "u" => .Some(32u64)
+        "[" => .Some(33u64)
+        "i" => .Some(34u64)
+        "p" => .Some(35u64)
+        "l" => .Some(37u64)
+        "j" => .Some(38u64)
+        "'" => .Some(39u64)
+        "k" => .Some(40u64)
+        ";" => .Some(41u64)
+        "\\" => .Some(42u64)
+        "," => .Some(43u64)
+        "/" => .Some(44u64)
+        "n" => .Some(45u64)
+        "m" => .Some(46u64)
+        "." => .Some(47u64)
+        "`" => .Some(50u64)
+        _ => .None
+    }
+}
+
+/// Parse a human-readable hotkey string (e.g. `"Command+Space"`, `"Hyper+S"`, `"Option+Shift+T"`).
+/// `Hyper` expands to `Control+Option+Shift+Command` (`⌃⌥⇧⌘`), matching macOS/Raycast/Karabiner.
 pub fn parse_hotkey(label: str) -> HotkeySpec {
-    let folded = ascii_fold(label)
-    let cmd = folded.contains("command") || folded.contains("cmd")
-    let opt = folded.contains("option") || folded.contains("opt") || folded.contains("alt")
-    let ctrl = folded.contains("control") || folded.contains("ctrl")
-    let shift = folded.contains("shift")
-    // Default safely to Option+Space if no modifier is present
+    let parts = label.split("+")
+    let cmd = false
+    let opt = false
+    let ctrl = false
+    let shift = false
+    let key_code: u64 = 49u64
+    for part in parts {
+        let tok = ascii_fold(part.trim())
+        if tok == "hyper" {
+            cmd = true
+            opt = true
+            ctrl = true
+            shift = true
+        } else if tok == "command" || tok == "cmd" || tok == "super" {
+            cmd = true
+        } else if tok == "option" || tok == "opt" || tok == "alt" {
+            opt = true
+        } else if tok == "control" || tok == "ctrl" {
+            ctrl = true
+        } else if tok == "shift" {
+            shift = true
+        } else if key_name_to_macos_keycode(tok) is .Some(kc) {
+            key_code = kc
+        }
+    }
     let has_mod = cmd || opt || ctrl || shift
     HotkeySpec {
-        key_code: 49u64
+        key_code: key_code
         cmd: cmd
         opt: if has_mod { opt } else { true }
         ctrl: ctrl
         shift: shift
     }
+}
+
+/// Normalize a quick-launch shortcut string (single character `"s"` becomes `"Hyper+S"`).
+pub fn normalize_quick_hotkey(raw: str) -> Option<str> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    if !trimmed.contains("+") {
+        let up = ascii_upper(trimmed)
+        if key_name_to_macos_keycode(up).is_some() {
+            return .Some("Hyper+${up}")
+        }
+        return .None
+    }
+    let parts = trimmed.split("+")
+    let has_key = false
+    let has_mod = false
+    for part in parts {
+        let tok = ascii_fold(part.trim())
+        if tok == "hyper" || tok == "command" || tok == "cmd" || tok == "option" || tok == "opt" || tok == "alt" || tok == "control" || tok == "ctrl" || tok == "shift" {
+            has_mod = true
+        } else if key_name_to_macos_keycode(tok).is_some() {
+            has_key = true
+        }
+    }
+    if has_mod && has_key {
+        .Some(trimmed.clone())
+    } else {
+        .None
+    }
+}
+
+priv fn ascii_upper(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 'a' && b <= 'z' {
+            out.push_byte(b - 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
 }
 
 pub fn Settings.defaults() -> Settings {
@@ -98,7 +233,60 @@ pub fn Settings.defaults() -> Settings {
         ]
         hidden_ids: []
         aliases: Map.new()
+        app_hotkeys: []
     }
+}
+
+pub fn Settings.set_app_hotkey(mut s: Settings, move hotkey: AppHotkey) -> bool {
+    let .Some(norm) = normalize_quick_hotkey(hotkey.shortcut) else { return false }
+    let norm_fold = ascii_fold(norm)
+    let kept: Vec<AppHotkey> = []
+    for hk in s.app_hotkeys {
+        if hk.entry_id != hotkey.entry_id && ascii_fold(hk.shortcut) != norm_fold {
+            kept.push(AppHotkey {
+                entry_id: hk.entry_id.clone()
+                name: hk.name.clone()
+                target: hk.target.clone()
+                shortcut: hk.shortcut.clone()
+            })
+        }
+    }
+    // Cap at 31 per-app hotkeys (slot 1 is reserved for launcher toggle; macOS host MAX_HOTKEYS = 32)
+    if kept.len() >= 31u64 {
+        return false
+    }
+    kept.push(AppHotkey {
+        entry_id: move hotkey.entry_id
+        name: move hotkey.name
+        target: move hotkey.target
+        shortcut: move norm
+    })
+    s.app_hotkeys = move kept
+    true
+}
+
+pub fn Settings.remove_app_hotkey(mut s: Settings, entry_id: str) {
+    let kept: Vec<AppHotkey> = []
+    for hk in s.app_hotkeys {
+        if hk.entry_id != entry_id {
+            kept.push(AppHotkey {
+                entry_id: hk.entry_id.clone()
+                name: hk.name.clone()
+                target: hk.target.clone()
+                shortcut: hk.shortcut.clone()
+            })
+        }
+    }
+    s.app_hotkeys = move kept
+}
+
+pub fn Settings.hotkey_for_entry(s: Settings, entry_id: str) -> str {
+    for hk in s.app_hotkeys {
+        if hk.entry_id == entry_id {
+            return hk.shortcut.clone()
+        }
+    }
+    ""
 }
 
 pub fn Settings.set_alias(mut s: Settings, id: str, alias: str) {

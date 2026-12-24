@@ -128,7 +128,7 @@ pub fn style_window_root(dark: bool) -> ui.Style {
 pub fn style_sidebar(dark: bool) -> ui.Style {
     ui.Style.plain()
         .with_bg(col_sidebar_bg(dark))
-        .with_pad_all(10.0)
+        .with_pad(ui.Insets { top: 44.0, right: 12.0, bottom: 12.0, left: 12.0 })
 }
 
 pub fn style_search_field(dark: bool) -> ui.Style {

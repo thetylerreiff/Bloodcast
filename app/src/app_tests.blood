@@ -248,9 +248,36 @@ test "daily-driver polish: blur auto-hide, hotkey presets, auto-paste, aliases, 
     let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
     assert s.palette_visible
 
-    // Hotkey customization persists via SaveSettings
-    let _ = update_state(mut s, Msg.SetHotkey { hotkey: "Control+Option+Space" })
-    assert s.settings.hotkey == "Control+Option+Space"
+    // Hotkey customization supports Command+Space and Hyper+key app quick-launch hotkeys
+    let _ = update_state(mut s, Msg.SetHotkey { hotkey: "Command+Space" })
+    assert s.settings.hotkey == "Command+Space"
+
+    s.installed_apps.push(core.AppEntry {
+        id: "app:/Applications/Safari.app"
+        name: "Safari"
+        subtitle: "/Applications"
+        target: "/Applications/Safari.app"
+        badge: "SA"
+        tint: core.IconTint.Blue
+        kind: core.EntryKind.Application
+        command: .None
+        system_action: .None
+        window_command: .None
+        item_id: .None
+        keywords: []
+    })
+    let _ = update_state(mut s, Msg.AppHotkeyDraftTarget { text: "Safari" })
+    let _ = update_state(mut s, Msg.AppHotkeyDraftKey { text: "s" })
+    let _ = update_state(mut s, Msg.SaveAppHotkeyDraft)
+    assert s.settings.app_hotkeys.len() == 1u64
+    assert s.settings.app_hotkeys[0u64].shortcut == "Hyper+S"
+
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.RunAppHotkey { slot: 0u64 })
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "/Applications/Safari.app" })
+
+    let _ = update_state(mut s, Msg.RemoveAppHotkey { entry_id: "app:/Applications/Safari.app" })
+    assert s.settings.app_hotkeys.is_empty()
 
     // Aliases editor adds and removes aliases
     let _ = update_state(mut s, Msg.AliasDraftId { text: "command:clipboard-history" })

@@ -35,8 +35,8 @@ pub fn draw_settings_window(s: BloodcastApp, mut v: ui.View<Msg>) {
 
         v.col("set_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
 
-        // Right detail pane
-        v.scroll("set_detail_sc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0) }) { mut v =>
+        // Right detail pane (top padding clears macOS titlebar area)
+        v.scroll("set_detail_sc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: 32.0, right: 22.0, bottom: 22.0, left: 22.0 } }) { mut v =>
             v.col("set_detail", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
                 match s.settings_tab {
                     SettingsTab.General => draw_settings_general(mut v, s, dark, head_st, title_st, sub_st)
@@ -85,13 +85,24 @@ priv fn draw_settings_general(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, 
             }
             draw_keycap(mut v, "hk_cap", s.settings.hotkey, dark)
         }
-        v.row("hk_presets", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        v.row("hk_presets_1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
             let presets = core.hotkey_presets()
-            for i in 0u64..presets.len() {
+            let split = if presets.len() > 4u64 { 4u64 } else { presets.len() }
+            for i in 0u64..split {
                 let p = presets[i]
                 v.button_styled("hkp_${i}", p, v.style(style_bar_pill(s.settings.hotkey == p, dark)), Msg.SetHotkey { hotkey: p.clone() })
             }
         }
+        v.row("hk_presets_2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            let presets = core.hotkey_presets()
+            if presets.len() > 4u64 {
+                for i in 4u64..presets.len() {
+                    let p = presets[i]
+                    v.button_styled("hkp_${i}", p, v.style(style_bar_pill(s.settings.hotkey == p, dark)), Msg.SetHotkey { hotkey: p.clone() })
+                }
+            }
+        }
+        v.text("hk_note", "Tip: for Command+Space, disable Spotlight's shortcut in macOS System Settings -> Keyboard -> Keyboard Shortcuts -> Spotlight.", sub_st)
     }
     v.row("sg_blur", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
         v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
@@ -183,6 +194,33 @@ priv fn draw_settings_launcher(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool,
         }
     }
     let fld_st = v.style(style_form_field(dark))
+    v.col("sl_hk_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("hk_t", "Hyper + Key Quick-Launch Hotkeys (${s.settings.app_hotkeys.len()} / 31)", title_st)
+        v.text("hk_s", "Bind Hyper (⌃⌥⇧⌘) + any letter/digit to launch or switch to any app or command globally—just like Raycast. Enter an app name (e.g. Safari, Slack, Ghostty) and a key (e.g. S or Hyper+S).", sub_st)
+        v.row("hk_add", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.field("ahk_tgt", "App or command name (e.g. Safari, Slack, Clipboard History)...", s.app_hk_draft_target, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                Msg.AppHotkeyDraftTarget { text: move text }
+            }
+            v.field("ahk_key", "Hyper+S or S", s.app_hk_draft_key, ui.FieldSpec { w: ui.Sizing.fixed(120.0), h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                Msg.AppHotkeyDraftKey { text: move text }
+            }
+            v.button_styled("ahk_save", "Assign", v.style(style_primary_btn()), Msg.SaveAppHotkeyDraft)
+        }
+        if s.settings.app_hotkeys.is_empty() {
+            v.text("hk_empty", "No quick-launch hotkeys assigned yet.", sub_st)
+        } else {
+            for i in 0u64..s.settings.app_hotkeys.len() {
+                let hk = s.settings.app_hotkeys[i]
+                v.row_at("ahk_row", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        draw_keycap(mut v, "k", hk.shortcut, dark)
+                        v.text("n", hk.name, title_st)
+                    }
+                    v.button_styled("rm", "Remove", v.style(style_bar_pill(false, dark)), Msg.RemoveAppHotkey { entry_id: hk.entry_id.clone() })
+                }
+            }
+        }
+    }
     v.col("sl_alias_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
         v.text("a_t", "Search Aliases (${s.settings.aliases.len()})", title_st)
         v.text("a_s", "Assign a short keyword (e.g. sf, term, cb) to jump straight to any app or command ID.", sub_st)
@@ -403,7 +441,7 @@ pub fn draw_notes_window(s: BloodcastApp, mut v: ui.View<Msg>) {
             }
         }
         v.col("nw_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
-        v.col("nw_ed", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.col("nw_ed", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { top: 32.0, right: 14.0, bottom: 14.0, left: 14.0 } }) { mut v =>
             if s.active_note_id is .Some(aid) {
                 if s.notes.find_by_id(aid) is .Some(doc) {
                     v.row("nw_top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
@@ -461,7 +499,7 @@ pub fn draw_ai_chat_window(s: BloodcastApp, mut v: ui.View<Msg>) {
         v.col("ai_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
 
         // Main Chat Transcript & Composer
-        v.col("ai_main", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.col("ai_main", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets { top: 32.0, right: 14.0, bottom: 14.0, left: 14.0 } }) { mut v =>
             v.row("aim_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                 v.text("m", "${core.ai_provider_label(s.settings.ai_config.provider)} · ${s.settings.ai_config.model}", sub_st)
                 v.text("hint", "Press Send or Enter to chat", trail_st)

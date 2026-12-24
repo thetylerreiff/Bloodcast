@@ -509,15 +509,20 @@ priv fn drain_os_actions(mut s: BloodcastApp, host: u64) needs { std.sys.Env, st
     }
 }
 
-priv fn center_palette_on_pointer(host: u64) needs { ui.WindowHost } {
+priv fn center_palette_on_pointer(host: u64, compact: bool) needs { ui.WindowHost } {
     if host == 0u64 {
         return
     }
     let metrics: Vec<ui.DisplayMetrics> = [ui.DisplayMetrics.zero()]
     if ui.WindowHost.display_at_pointer(host, mut metrics.items.slice_mut(0u64, 1u64)) != 0u64 {
         let vis = metrics[0u64].visible_rect()
+        let pal_h: f32 = if compact { 112.0 } else { 475.0 }
         let px = vis.x + (vis.w - 750.0) * 0.5
-        let py = vis.y + vis.h * 0.18
+        // AppKit NSScreen coordinates are bottom-up (`vis.y` = bottom, `vis.y + vis.h` = top).
+        // Place the panel's top edge ~18% down from the top of the visible display (Raycast/Spotlight sweet spot).
+        let top_margin = vis.h * 0.18
+        let want_y = vis.y + vis.h - pal_h - top_margin
+        let py = if want_y < vis.y + 24.0 { vis.y + (vis.h - pal_h) * 0.5 } else { want_y }
         let _ = ui.WindowHost.set_panel_origin(host, px, py)
     }
 }
@@ -555,14 +560,48 @@ priv fn register_configured_hotkey(host: u64, hotkey_label: str) needs { ui.Wind
     let _ = ui.WindowHost.register_hotkey(host, 1u64, spec.key_code, bits)
 }
 
-priv fn configure_palette_host(host: u64, dark: bool, hotkey_label: str) needs { ui.WindowHost } {
+priv fn register_app_hotkeys(host: u64, hotkeys: [core.AppHotkey]) needs { ui.WindowHost } {
+    if host == 0u64 {
+        return
+    }
+    for slot in 0u64..31u64 {
+        let _ = ui.WindowHost.unregister_hotkey(host, 100u64 + slot)
+    }
+    let cap = if hotkeys.len() > 31u64 { 31u64 } else { hotkeys.len() }
+    for i in 0u64..cap {
+        let spec = core.parse_hotkey(hotkeys[i].shortcut)
+        let mods = ui.Mods {
+            cmd: spec.cmd
+            opt: spec.opt
+            ctrl: spec.ctrl
+            shift: spec.shift
+        }
+        let bits = ui.engine.mac_mod_bits(mods).to_u64()
+        let _ = ui.WindowHost.register_hotkey(host, 100u64 + i, spec.key_code, bits)
+    }
+}
+
+priv fn app_hotkeys_fingerprint(hotkeys: [core.AppHotkey]) -> str {
+    let out = std.bytes.Bytes.new()
+    for hk in hotkeys {
+        out.push_str(hk.entry_id)
+        out.push_byte('=')
+        out.push_str(hk.shortcut)
+        out.push_byte(';')
+    }
+    out.to_str() ?? ""
+}
+
+priv fn configure_palette_host(host: u64, dark: bool, s: BloodcastApp) needs { ui.WindowHost } {
     if host == 0u64 {
         return
     }
     // Clip NSPanel corners cleanly to 20pt continuous radius & enable native macOS glass vibrancy
     apply_palette_glass(host, dark)
-    register_configured_hotkey(host, hotkey_label)
-    center_palette_on_pointer(host)
+    register_configured_hotkey(host, s.settings.hotkey)
+    register_app_hotkeys(host, s.settings.app_hotkeys.view_of())
+    let is_compact = s.settings.compact_mode && s.palette.mode == core.PaletteMode.Launcher && s.palette.query.is_empty()
+    center_palette_on_pointer(host, is_compact)
 }
 
 /// Keep the currently highlighted row inside the active `v.scroll` viewport (returns `true` if scrolled).
@@ -623,6 +662,7 @@ pub fn main() -> u8 {
             let was_visible = true
             let was_dark = is_dark_theme(state.settings.appearance)
             let active_hotkey = state.settings.hotkey.clone()
+            let active_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
             while runner.next(mut state, describe_shell, draw_window, on_message) {
                 let h = runner.window_handle(WinId.Palette)
                 let now_dark = is_dark_theme(state.settings.appearance)
@@ -630,7 +670,8 @@ pub fn main() -> u8 {
                     configured_host = h
                     was_dark = now_dark
                     active_hotkey = state.settings.hotkey.clone()
-                    configure_palette_host(h, now_dark, active_hotkey)
+                    active_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
+                    configure_palette_host(h, now_dark, state)
                 } else if h != 0u64 {
                     if now_dark != was_dark {
                         was_dark = now_dark
@@ -640,12 +681,18 @@ pub fn main() -> u8 {
                         active_hotkey = state.settings.hotkey.clone()
                         register_configured_hotkey(h, active_hotkey)
                     }
+                    let now_app_hks = app_hotkeys_fingerprint(state.settings.app_hotkeys.view_of())
+                    if now_app_hks != active_app_hks {
+                        active_app_hks = move now_app_hks
+                        register_app_hotkeys(h, state.settings.app_hotkeys.view_of())
+                    }
                 }
                 if h != 0u64 && !state.palette_visible && was_visible {
                     // Hide immediately before draining `open` so the launched app takes clean focus
                     let _ = ui.WindowHost.set_visible(h, 0u64)
                 } else if h != 0u64 && state.palette_visible && !was_visible {
-                    center_palette_on_pointer(h)
+                    let is_compact = state.settings.compact_mode && state.palette.mode == core.PaletteMode.Launcher && state.palette.query.is_empty()
+                    center_palette_on_pointer(h, is_compact)
                 }
                 was_visible = state.palette_visible
                 if state.palette_visible && state.needs_scroll_sync {

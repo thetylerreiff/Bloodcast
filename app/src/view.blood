@@ -223,6 +223,10 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Char { ch: '8' }, cmd_mod, Msg.RunFavoriteSlot { slot: 8u8 })
     v.key(ui.KeyIn.Char { ch: '9' }, cmd_mod, Msg.RunFavoriteSlot { slot: 9u8 })
     v.key(ui.KeyIn.Hotkey { id: 1u32 }, no_mods, Msg.TogglePaletteVisibility)
+    for hki in 0u64..s.settings.app_hotkeys.len() {
+        let hk_id = (100u64 + hki).to_u32()
+        v.key(ui.KeyIn.Hotkey { id: hk_id }, no_mods, Msg.RunAppHotkey { slot: hki })
+    }
 
     v.stack("palette_stack", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
         // Main vertical palette layout: Header -> Content -> Floating Footer
@@ -512,6 +516,10 @@ priv fn draw_launcher_body(
                         }
                     }
                     v.row("lrr", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        let app_hk = s.settings.hotkey_for_entry(row.entry.id)
+                        if !app_hk.is_empty() {
+                            draw_keycap(mut v, "ahk", app_hk, dark)
+                        }
                         if !row.alias_chip.is_empty() {
                             draw_keycap(mut v, "al", row.alias_chip, dark)
                         }

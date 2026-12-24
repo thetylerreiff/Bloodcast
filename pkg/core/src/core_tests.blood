@@ -227,8 +227,25 @@ test "hotkey parser uuid v4 formatter and usage layout room persistence" {
     assert hk1.opt && !hk1.cmd && !hk1.ctrl && !hk1.shift && hk1.key_code == 49u64
     let hk2 = parse_hotkey("Control+Option+Space")
     assert hk2.ctrl && hk2.opt && !hk2.cmd
-    let hk3 = parse_hotkey("Option+Command+Space")
-    assert hk3.opt && hk3.cmd
+    let hk3 = parse_hotkey("Command+Space")
+    assert hk3.cmd && !hk3.opt && !hk3.ctrl && !hk3.shift && hk3.key_code == 49u64
+    let hk4 = parse_hotkey("Hyper+S")
+    assert hk4.cmd && hk4.opt && hk4.ctrl && hk4.shift && hk4.key_code == 1u64
+    let hk5 = parse_hotkey("Hyper+T")
+    assert hk5.cmd && hk5.opt && hk5.ctrl && hk5.shift && hk5.key_code == 17u64
+    assert normalize_quick_hotkey("s") == .Some("Hyper+S")
+    assert normalize_quick_hotkey("Hyper+G") == .Some("Hyper+G")
+
+    let st = Settings.defaults()
+    assert st.set_app_hotkey(AppHotkey {
+        entry_id: "app:/Applications/Safari.app"
+        name: "Safari"
+        target: "/Applications/Safari.app"
+        shortcut: "s"
+    })
+    assert st.hotkey_for_entry("app:/Applications/Safari.app") == "Hyper+S"
+    st.remove_app_hotkey("app:/Applications/Safari.app")
+    assert st.hotkey_for_entry("app:/Applications/Safari.app").is_empty()
 
     let u = format_uuid_v4(0x1234_5678_9abc_def0u64, 0xfedc_ba98_7654_3210u64)
     assert u.len() == 36u64
