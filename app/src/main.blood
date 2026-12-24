@@ -23,7 +23,7 @@ pub fn describe_shell(s: BloodcastApp, mut sh: ui.app.Shell<WinId, Msg>) {
         theme: theme
         motion: ui.MotionPref.Full
         screen_share_private: false
-        capacity: 4096u64
+        capacity: 1024u64
     }
     sh.window_with(WinId.Palette, "Bloodcast", pal_spec)
     sh.on_close(Msg.HidePalette)
@@ -74,6 +74,9 @@ pub fn describe_shell(s: BloodcastApp, mut sh: ui.app.Shell<WinId, Msg>) {
     sh.on_quit(Msg.Quit)
     sh.every("clip_poll", std.time.millis(1200), Msg.PollClipboardTick)
     sh.every("file_reindex", std.time.millis(45_000), Msg.ReindexFilesNow)
+    if !s.background_warmed {
+        sh.at("warm_bg", 100u64, Msg.WarmBackgroundData)
+    }
     if s.palette_visible && s.needs_focus_search && !core.palette_mode_hides_search(s.palette.mode) {
         sh.at("focus_search", 1u64, Msg.FocusSearch)
     }
@@ -90,7 +93,33 @@ pub fn on_message(mut s: BloodcastApp, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-priv fn bootstrap_app() -> BloodcastApp needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn native_date_and_time() -> (str, str) needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    let dt = try {
+        std.time.local(wall)?
+    } catch {
+        std.sys.IoError { .. } => std.time.utc(wall)
+    }
+    let date_s = std.time.format_date(dt.date)
+    let raw_t = std.time.format_time(dt.time)
+    let time_s = if raw_t.len() >= 8u64 {
+        let head: view str = raw_t[0u64..8u64]
+        "${head}"
+    } else {
+        raw_t
+    }
+    (move date_s, move time_s)
+}
+
+priv fn native_uuid_v4() -> str needs { std.sys.Clock } {
+    let t = std.sys.Clock.now()
+    let w = std.sys.Clock.wall().ns.to_u64()
+    let hi = std.rand.splitmix_mix(t ^ 0x9E37_79B9_7F4A_7C15u64)
+    let lo = std.rand.splitmix_mix(t.wrapping_add(w) ^ 0xBF58_476D_1CE4_E5B9u64)
+    core.format_uuid_v4(hi, lo)
+}
+
+priv fn bootstrap_app() -> BloodcastApp needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let home = std.sys.Env.var("HOME") ?? "/Users/user"
     let cfg_dir = std.path.join(home, ".config/bloodcast")
     let app_state = BloodcastApp.seeded(home, cfg_dir)
@@ -145,11 +174,11 @@ priv fn bootstrap_app() -> BloodcastApp needs { std.sys.Env, std.sys.Fs, std.sys
         app_state.ai_chats = core.load_ai_chats(ai_path)
     }
 
-    // Seed live wall-clock date/time & UUID for snippet previews
-    let (d_iso, t_hms) = current_date_and_time()
+    // Seed live wall-clock date/time & UUID natively (zero subprocesses on startup!)
+    let (d_iso, t_hms) = native_date_and_time()
     app_state.live_date_iso = move d_iso
     app_state.live_time_hms = move t_hms
-    app_state.live_uuid = generate_macos_uuid()
+    app_state.live_uuid = native_uuid_v4()
 
     // Seed API key from environment if available (never saved to portable backup)
     let env_key = match app_state.settings.ai_config.provider {
@@ -159,7 +188,7 @@ priv fn bootstrap_app() -> BloodcastApp needs { std.sys.Env, std.sys.Fs, std.sys
     }
     app_state.ai_api_key = move env_key
 
-    // Discover installed macOS apps (including Cryptexes Safari & Utilities)
+    // Fast in-process macOS .app discovery (shortcuts & file crawl warm right after first frame)
     let app_dirs: Vec<str> = [
         "/Applications"
         "/System/Applications"
@@ -168,20 +197,6 @@ priv fn bootstrap_app() -> BloodcastApp needs { std.sys.Env, std.sys.Fs, std.sys
         std.path.join(home, "Applications")
     ]
     app_state.installed_apps = core.discover_apps(app_dirs.view_of())
-
-    // Discover user Apple Shortcuts
-    app_state.apple_shortcuts = discover_macos_shortcuts()
-
-    // Seed fast in-memory file index from Desktop, Documents & Downloads (depth 2)
-    let ignore = fileindex.IgnoreList.defaults(home)
-    fileindex.crawl_dir(mut app_state.files, std.path.join(home, "Desktop"), ignore, 2u64)
-    fileindex.crawl_dir(mut app_state.files, std.path.join(home, "Documents"), ignore, 2u64)
-    fileindex.crawl_dir(mut app_state.files, std.path.join(home, "Downloads"), ignore, 1u64)
-
-    // Snapshot initial pasteboard so first poll doesn't duplicate
-    if read_macos_pasteboard() is .Some(pb) {
-        app_state.last_pasteboard = move pb
-    }
 
     app_state
 }
@@ -197,7 +212,7 @@ priv fn resolve_api_key(s: BloodcastApp) -> str needs { std.sys.Env } {
     }
 }
 
-priv fn drain_os_actions(mut s: BloodcastApp) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn drain_os_actions(mut s: BloodcastApp, host: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, ui.WindowHost } {
     if s.pending_actions.is_empty() {
         return
     }
@@ -223,13 +238,21 @@ priv fn drain_os_actions(mut s: BloodcastApp) needs { std.sys.Env, std.sys.Fs, s
                 s.palette.status_message = "Moved ${moved} item(s) to Trash"
             }
             OsAction.CopyToPasteboard { text } => {
-                if copy_macos_pasteboard(text) {
+                let wrote = if host != 0u64 {
+                    ui.engine.host_clipboard_write(host, text)
+                } else {
+                    copy_macos_pasteboard(text)
+                }
+                if wrote {
                     s.last_pasteboard = text.clone()
                 } else {
                     s.palette.status_message = "Could not access macOS pasteboard"
                 }
             }
             OsAction.CopyAndPaste { text } => {
+                if host != 0u64 {
+                    let _ = ui.engine.host_clipboard_write(host, text)
+                }
                 if copy_and_paste_macos(text) {
                     s.last_pasteboard = text.clone()
                 } else if copy_macos_pasteboard(text) {
@@ -239,8 +262,8 @@ priv fn drain_os_actions(mut s: BloodcastApp) needs { std.sys.Env, std.sys.Fs, s
                 }
             }
             OsAction.ExpandAndPasteSnippet { template, paste } => {
-                let (d_iso, t_hms) = current_date_and_time()
-                let fresh_uuid = generate_macos_uuid()
+                let (d_iso, t_hms) = native_date_and_time()
+                let fresh_uuid = native_uuid_v4()
                 s.live_date_iso = d_iso.clone()
                 s.live_time_hms = t_hms.clone()
                 s.live_uuid = fresh_uuid.clone()
@@ -253,27 +276,47 @@ priv fn drain_os_actions(mut s: BloodcastApp) needs { std.sys.Env, std.sys.Fs, s
                 }
                 let args: Map<str, str> = Map.new()
                 let expanded = core.expand_template(template, ctx, args, false)
-                let ok = if paste { copy_and_paste_macos(expanded.text) } else { copy_macos_pasteboard(expanded.text) }
+                let ok = if paste {
+                    copy_and_paste_macos(expanded.text)
+                } else if host != 0u64 {
+                    ui.engine.host_clipboard_write(host, expanded.text)
+                } else {
+                    copy_macos_pasteboard(expanded.text)
+                }
                 if ok {
                     s.last_pasteboard = expanded.text.clone()
                 }
             }
             OsAction.PollClipboard => {
-                let front = query_frontmost_app()
-                if front != "bloodcast" && front != "Bloodcast" {
-                    s.frontmost_app = move front
-                }
-                let (d_iso, t_hms) = current_date_and_time()
+                let (d_iso, t_hms) = native_date_and_time()
                 s.live_date_iso = move d_iso
                 s.live_time_hms = move t_hms
-                if read_macos_pasteboard() is .Some(pb) {
-                    if pb != s.last_pasteboard {
-                        s.last_pasteboard = pb.clone()
-                        let _ = s.clipboard.record(pb, s.frontmost_app, 0u64)
-                        let path = std.path.join(s.config_dir, "clipboard.json")
-                        let _ = try { core.save_clipboard(s.clipboard, path)?; true } catch { std.sys.IoError { .. } => false }
+                // Zero-subprocess in-process NSPasteboard read; only inspect frontmost app if clipboard changed
+                let pb_opt = if host != 0u64 { ui.engine.host_clipboard_read(host) } else { read_macos_pasteboard() }
+                if pb_opt is .Some(pb) && !pb.is_empty() && pb != s.last_pasteboard {
+                    let front = query_frontmost_app()
+                    if front != "bloodcast" && front != "Bloodcast" {
+                        s.frontmost_app = move front
+                    }
+                    s.last_pasteboard = pb.clone()
+                    let _ = s.clipboard.record(pb, s.frontmost_app, 0u64)
+                    let path = std.path.join(s.config_dir, "clipboard.json")
+                    let _ = try { core.save_clipboard(s.clipboard, path)?; true } catch { std.sys.IoError { .. } => false }
+                }
+            }
+            OsAction.WarmBackgroundData => {
+                if host != 0u64 {
+                    if ui.engine.host_clipboard_read(host) is .Some(pb) {
+                        s.last_pasteboard = move pb
                     }
                 }
+                s.apple_shortcuts = discover_macos_shortcuts()
+                let fresh = fileindex.FileIndex.new()
+                let ignore = fileindex.IgnoreList.defaults(s.home_dir)
+                fileindex.crawl_dir(mut fresh, std.path.join(s.home_dir, "Desktop"), ignore, 2u64)
+                fileindex.crawl_dir(mut fresh, std.path.join(s.home_dir, "Documents"), ignore, 2u64)
+                fileindex.crawl_dir(mut fresh, std.path.join(s.home_dir, "Downloads"), ignore, 1u64)
+                s.files = move fresh
             }
             OsAction.ReindexFiles => {
                 let fresh = fileindex.FileIndex.new()
@@ -609,10 +652,10 @@ pub fn main() -> u8 {
                     state.needs_scroll_sync = false
                     let _ = sync_palette_scroll(mut runner, state)
                 }
-                drain_os_actions(mut state)
+                drain_os_actions(mut state, h)
             }
+            drain_os_actions(mut state, 0u64)
         }
-        drain_os_actions(mut state)
         0u8
     }
 }

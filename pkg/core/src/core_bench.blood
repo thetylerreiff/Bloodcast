@@ -1,0 +1,73 @@
+namespace core;
+
+/// Benchmark full launcher ranking across ~200 entries (built-ins + system/window actions + 75 apps).
+pub fn bench_launcher_rank_200(mut b: std.perf.Bencher) -> u64 {
+    let entries = builtin_commands()
+    let sys = system_action_entries()
+    entries.append_move(move sys)
+    let prefs = system_setting_entries()
+    entries.append_move(move prefs)
+    let wc = window_command_entries()
+    entries.append_move(move wc)
+    for i in 0u64..75u64 {
+        entries.push(AppEntry {
+            id: "app:/Applications/Tool${i}.app"
+            name: if i == 42u64 { "Terminal" } else { "Productivity App ${i}" }
+            subtitle: "/Applications"
+            target: "/Applications/Tool${i}.app"
+            badge: "app"
+            tint: IconTint.Blue
+            kind: EntryKind.Application
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .None
+            keywords: []
+        })
+    }
+    let settings = Settings.defaults()
+    let usage: Map<str, u64> = Map.new()
+    let opts = RankOptions { show_suggestions: true, ai_enabled: true, file_search_enabled: true }
+    let acc: u64 = 0
+    while b.step() {
+        let ranked = rank_entries_full(
+            entries.view_of(),
+            "term",
+            settings.favorites.view_of(),
+            settings.hidden_ids.view_of(),
+            settings.aliases,
+            usage,
+            "/Users/alice",
+            opts,
+        )
+        acc = acc.wrapping_add(ranked.len())
+    }
+    acc
+}
+
+/// Benchmark 5-tier fuzzy matching across 100 candidates.
+pub fn bench_fuzzy_match_100(mut b: std.perf.Bencher) -> u64 {
+    let names: Vec<str> = [
+        "Clipboard History"
+        "Search Emoji & Symbols"
+        "Search Files"
+        "Calculator History"
+        "Switch Windows"
+        "Window Management: Left Half"
+        "System Settings: Privacy & Security"
+        "Visual Studio Code"
+        "Ghostty Terminal"
+        "Bloodcast Settings"
+    ]
+    let acc: u64 = 0
+    while b.step() {
+        for _ in 0u64..10u64 {
+            for n in names {
+                if fuzzy_match("cbh", n) is .Some(m) {
+                    acc = acc.wrapping_add(m.score.to_u64())
+                }
+            }
+        }
+    }
+    acc
+}

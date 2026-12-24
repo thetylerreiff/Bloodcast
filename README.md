@@ -12,7 +12,7 @@
 
 Native Metal GPU palette. 2.9 MB binary. No Electron. No account. No subscription.
 
-[Download](#download) · [Nightly](https://github.com/thetylerreiff/Bloodcast/releases/tag/nightly) · [Features](#features) · [Shortcuts](#shortcuts) · [Build](#build-and-run) · [Releases](#releases)
+[Download](#download) · [Nightly](https://github.com/thetylerreiff/Bloodcast/releases/tag/nightly) · [Benchmarks](#benchmarks) · [Features](#features) · [Shortcuts](#shortcuts) · [Build](#build-and-run) · [Releases](#releases)
 
 </div>
 
@@ -29,6 +29,44 @@ Bloodcast is a native, local-first Raycast alternative for Apple Silicon Macs wr
 - **Nightly:** [`Bloodcast-Nightly.dmg`](https://github.com/thetylerreiff/Bloodcast/releases/download/nightly/Bloodcast-Nightly.dmg) (built automatically from `main` every night it changes)
 
 Open the disk image, drag **Bloodcast** into **Applications**, and press <kbd>⌥ Space</kbd>. No Dock icon—it stays out of your way until summoned and auto-hides the moment you launch an app or click away.
+
+## Benchmarks
+
+Measured on **Apple M4 Max** (48 GB RAM, macOS 27.3) comparing **Bloodcast `0.1.0`** (`build/release/Bloodcast.app`) against **Raycast `2.18.1.0`** (`/Applications/Raycast.app`). Run [`scripts/bench.sh`](scripts/bench.sh) to reproduce on your own Mac.
+
+### App Footprint & Runtime (Bloodcast vs Raycast)
+
+| Metric | Bloodcast `0.1.0` | Raycast `2.18.1.0` | Delta |
+| --- | ---: | ---: | ---: |
+| **App bundle on disk** | **3.48 MB** | 281.84 MB | **81× smaller** |
+| **Main executable** | **2.94 MB** | 17.57 MB | **6.0× smaller** |
+| **Files inside `.app`** | **4** | 1,346 | **336× fewer** |
+| **Linked dynamic libraries** | **14** | 95 | **6.8× fewer** |
+| **Embedded frameworks** | **0** | 3 | — |
+| **Cold launch to first window** *(median of 5)* | **333 ms** *(best 308 ms)* | 799 ms *(best 768 ms)* | **2.4× faster** |
+| **Processes spawned** | **1** | 3 | **3× fewer** |
+| **Threads** *(settled idle)* | **7** | 50 | **7.1× fewer** |
+| **Resident memory (RSS)** *(settled idle)* | **109.8 MB** | 173.0 MB | **37% lower** |
+| **Idle CPU** *(5s settled window)* | **0.79%** | 1.54% | **1.9× lower** |
+| **macOS `footprint`** *(incl. Metal GPU textures)* | 300.0 MB* | **49.0 MB** | — |
+
+*\*Transparency note: Blood's `pkg/ui` (`0.0.19`) Metal renderer allocates ~231 MB of `Owned physical footprint (unmapped) (graphics)` for its GPU glyph/icon atlases and glass vibrancy surfaces (of which ~112 MB is marked reclaimable by macOS). Raycast uses system-shared AppKit/dyld pages that appear in RSS (173 MB) rather than private `footprint`.*
+
+### Core Engine Microbenchmarks (`blood bench`, `-O3`)
+
+| Benchmark | Median | p95 | Peak RSS |
+| --- | ---: | ---: | ---: |
+| `calc.bench_eval_mixed_queries` *(4 math / unit / radix queries)* | **0.69 µs** | 0.71 µs | 1.9 MiB |
+| `core.bench_fuzzy_match_100` *(5-tier fuzzy match × 100)* | **8.11 µs** | 8.37 µs | 1.9 MiB |
+| `core.bench_launcher_rank_200` *(full rank across ~200 entries)* | **71.4 µs** | 72.6 µs | 2.2 MiB |
+| `fileindex.bench_search_10k_files` *(bitmask search across 10,000 files)* | **197.6 µs** | 218.3 µs | 3.7 MiB |
+
+Reproduce both suites locally:
+
+```sh
+blood bench          # core engine microbenchmarks (-O3)
+scripts/bench.sh     # live Bloodcast vs Raycast launch, CPU, RSS & footprint
+```
 
 ## Features
 

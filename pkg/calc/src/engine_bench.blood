@@ -1,0 +1,13 @@
+namespace calc;
+
+/// Benchmark inline calculator evaluation (math + percentages + unit & radix conversions).
+pub fn bench_eval_mixed_queries(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if evaluate("20% of 150") is .Some(a) { acc = acc.wrapping_add(result_display(a).len()) }
+        if evaluate("100 km in mi") is .Some(a) { acc = acc.wrapping_add(result_display(a).len()) }
+        if evaluate("255 to hex") is .Some(a) { acc = acc.wrapping_add(result_display(a).len()) }
+        if evaluate("sqrt(144) + 3 * (4 + 5)") is .Some(a) { acc = acc.wrapping_add(result_display(a).len()) }
+    }
+    acc
+}

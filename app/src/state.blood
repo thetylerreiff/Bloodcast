@@ -109,6 +109,7 @@ pub enum OsAction {
     CopyAndPaste { text: str }
     ExpandAndPasteSnippet { template: str, paste: bool }
     PollClipboard
+    WarmBackgroundData
     ReindexFiles
     RunSystemAction { id: core.SystemActionID }
     RunWindowCommand { cmd: core.WindowCommandID }
@@ -249,6 +250,7 @@ pub enum Msg {
     EnterRoom { id: u64 }
     DeleteRoom { id: u64 }
     ReindexFilesNow
+    WarmBackgroundData
     PaletteWindowChanged { focused: bool }
     PollClipboardTick
     FocusSearch
@@ -327,6 +329,7 @@ pub struct BloodcastApp {
     pub show_ai_window: bool
     pub needs_focus_search: bool
     pub needs_scroll_sync: bool
+    pub background_warmed: bool
     pub live_date_iso: str
     pub live_time_hms: str
     pub live_uuid: str
@@ -437,6 +440,7 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         show_ai_window: false
         needs_focus_search: true
         needs_scroll_sync: false
+        background_warmed: false
         live_date_iso: "2026-12-24"
         live_time_hms: "12:00:00"
         live_uuid: core.format_uuid_v4(0x5241_4e44_4f4d_3031u64, 0x424c_4f4f_4443_4153u64)
@@ -2254,6 +2258,13 @@ pub fn update_state(mut s: BloodcastApp, move msg: Msg) -> bool {
         }
         Msg.ReindexFilesNow => {
             s.pending_actions.push(OsAction.ReindexFiles)
+            false
+        }
+        Msg.WarmBackgroundData => {
+            if !s.background_warmed {
+                s.background_warmed = true
+                s.pending_actions.push(OsAction.WarmBackgroundData)
+            }
             false
         }
         Msg.PaletteWindowChanged { focused } => {
