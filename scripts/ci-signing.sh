@@ -38,7 +38,11 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
 fi
 
 if [[ -n "${NOTARY_KEY:-}" ]]; then
-  printf '%s' "$NOTARY_KEY" > "${RUNNER_TEMP:-/tmp}/notary.p8"
+  if [[ "$NOTARY_KEY" == *"-----BEGIN"* ]]; then
+    printf '%s\n' "$NOTARY_KEY" > "${RUNNER_TEMP:-/tmp}/notary.p8"
+  else
+    printf '%s' "$NOTARY_KEY" | base64 --decode > "${RUNNER_TEMP:-/tmp}/notary.p8"
+  fi
   if [[ -n "${GITHUB_ENV:-}" ]]; then
     echo "NOTARY_KEY_PATH=${RUNNER_TEMP:-/tmp}/notary.p8" >> "$GITHUB_ENV"
   fi

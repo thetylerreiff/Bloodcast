@@ -6,6 +6,9 @@ trap 'echo "error: ${BASH_SOURCE[0]##*/} line $LINENO: \"$BASH_COMMAND\" exited 
 
 version="${BLOOD_VERSION:-0.0.19}"
 export PATH="$HOME/.blood/bin:$PATH"
+if [[ -n "${GITHUB_PATH:-}" ]]; then
+  echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+fi
 
 if command -v blood >/dev/null 2>&1 && blood --version | grep -q "blood $version"; then
   blood --version
@@ -45,7 +48,4 @@ else
   sh "$tmp/install.sh"
 fi
 
-if [[ -n "${GITHUB_PATH:-}" ]]; then
-  echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-fi
 "$HOME/.blood/bin/blood" --version
