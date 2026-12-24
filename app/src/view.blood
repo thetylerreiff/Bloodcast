@@ -1,0 +1,640 @@
+namespace app;
+
+/// Top-level multi-window draw dispatcher for `ui.app.Runner<WinId, Msg>`.
+pub fn draw_window(win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
+    match win {
+        WinId.Palette => draw_palette(win, s, mut v)
+        WinId.Settings => draw_settings_window(s, mut v)
+        WinId.Notes => draw_notes_window(s, mut v)
+        WinId.AiChat => draw_ai_chat_window(s, mut v)
+    }
+}
+
+/// Shared tinted IconTile (24x24 rounded badge with native Apple SF Symbol).
+pub fn draw_icon_tile(mut v: ui.View<Msg>, key: str, sf_symbol: str, tint: core.IconTint) {
+    let tile_st = v.style(style_icon_tile(tint))
+    v.row(
+        key,
+        ui.Box {
+            w: ui.Sizing.fixed(24.0)
+            h: ui.Sizing.fixed(24.0)
+            align: .Center
+            justify: .Center
+            style: tile_st
+        },
+    ) { mut v =>
+        v.icon(
+            "sym",
+            sf_symbol,
+            ui.Size { w: 14.0, h: 14.0 },
+            ui.IconSpec {
+                kind: ui.IconKind.Symbol
+                weight: 2u8
+                pt_size: 13.0
+                tint: ui.IconTint.Color { color: ui.Color.srgb(255u8, 255u8, 255u8, 0.98) }
+            },
+        )
+    }
+}
+
+/// Real native macOS `.app` bundle or file/folder icon rendered directly on the GPU.
+pub fn draw_file_icon(mut v: ui.View<Msg>, key: str, path: str) {
+    v.icon(
+        key,
+        path,
+        ui.Size { w: 24.0, h: 24.0 },
+        ui.IconSpec {
+            kind: ui.IconKind.File
+            tint: ui.IconTint.Native {}
+        },
+    )
+}
+
+/// Draw the native icon for any launcher `AppEntry` (real macOS app icon for `.app`, SF Symbol tile otherwise).
+pub fn draw_entry_icon(mut v: ui.View<Msg>, key: str, entry: core.AppEntry) {
+    if entry.kind == core.EntryKind.Application || entry.kind == core.EntryKind.File {
+        draw_file_icon(mut v, key, entry.target)
+    } else {
+        draw_icon_tile(mut v, key, entry.badge, entry.tint)
+    }
+}
+
+/// Shared KeyCap chip (`↵`, `⌘K`, `⇥`, `⌘1..9`).
+pub fn draw_keycap(mut v: ui.View<Msg>, key: str, label: str, dark: bool) {
+    v.text(key, label, v.style(style_keycap(dark)))
+}
+
+/// Exact hierarchical `ui.Id` of the palette search field so `cmds.focus` targets it reliably.
+pub fn search_field_id() -> ui.Id {
+    ui.key("palette_stack").child("palette_body").child("header").child("palette_query")
+}
+
+/// Identifies the active scroll viewport, content list, and selected row for keyboard scroll-following.
+@derive(Copy, Eq)
+pub struct ScrollTarget {
+    pub scroll_id: ui.Id
+    pub list_id: ui.Id
+    pub row_id: ui.Id
+    pub at_top: bool
+}
+
+/// Resolve the active screen's scrollable container and currently highlighted row `ui.Id`.
+pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
+    let host = ui.key("palette_stack").child("palette_body").child("screen_host")
+    match s.palette.mode {
+        core.PaletteMode.Launcher => {
+            let ranked = launcher_rows(s)
+            let file_hits = launcher_file_hits(s)
+            let total = ranked.len() + file_hits.len()
+            let scroll_id = host.child("launcher_scroll")
+            let list_id = scroll_id.child("launcher_list")
+            if total == 0u64 {
+                return .Some(ScrollTarget { scroll_id, list_id, row_id: ui.Id.none(), at_top: true })
+            }
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if sel < ranked.len() {
+                list_id.child("lr").index(sel)
+            } else {
+                list_id.child("lf").index(sel - ranked.len())
+            }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.Clipboard => {
+            let total = s.clipboard.search(s.palette.query, s.clip_filter).len()
+            let scroll_id = host.child("clip_root").child("clip_split").child("clip_list_sc")
+            let list_id = scroll_id.child("clip_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("cr").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.CalculatorHistory => {
+            let total = s.calc_history.search(s.palette.query).len()
+            let scroll_id = host.child("ch_sc")
+            let list_id = scroll_id.child("ch_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ch").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.Emoji => {
+            let total = s.emoji.search(s.palette.query, s.emoji_category).len()
+            let scroll_id = host.child("emoji_root").child("em_grid_sc")
+            let list_id = scroll_id.child("em_rows")
+            let sel = s.palette.clamped_selection(total)
+            let grid_row = sel / 10u64
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("er").index(grid_row) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: grid_row == 0u64 })
+        }
+        core.PaletteMode.FileSearch => {
+            let total = s.files.search(s.palette.query, s.file_filter, 50u64).len()
+            let scroll_id = host.child("files_root").child("file_split").child("file_list_sc")
+            let list_id = scroll_id.child("file_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("fr").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.Snippets => {
+            let total = s.snippets.search(s.palette.query).len()
+            let scroll_id = host.child("snip_split").child("snip_list_sc")
+            let list_id = scroll_id.child("snip_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("sr").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.Quicklinks => {
+            let total = s.quicklinks.search(s.palette.query).len()
+            let scroll_id = host.child("ql_root").child("ql_split").child("ql_list_sc")
+            let list_id = scroll_id.child("ql_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("qr").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.Notes => {
+            let total = s.notes.search(s.palette.query).len()
+            let scroll_id = host.child("notes_split").child("notes_list_sc")
+            let list_id = scroll_id.child("notes_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("nr").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.Schedule => {
+            let total = s.calendar.search(s.palette.query).len()
+            let scroll_id = host.child("cal_sc")
+            let list_id = scroll_id.child("cal_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ev").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.CustomCommands => {
+            let total = s.custom_commands.search(s.palette.query).len()
+            let scroll_id = host.child("cc_split").child("cc_list_sc")
+            let list_id = scroll_id.child("cc_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ccr").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.WindowSwitcher => {
+            let total = filtered_windows(s).len()
+            let scroll_id = host.child("ws_sc")
+            let list_id = scroll_id.child("ws_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ws").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        core.PaletteMode.MenuSearch => {
+            let total = filtered_menu_items(s).len()
+            let scroll_id = host.child("ms_sc")
+            let list_id = scroll_id.child("ms_list")
+            let sel = s.palette.clamped_selection(total)
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ms").index(sel) }
+            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
+        }
+        _ => .None
+    }
+}
+
+/// Render the native Metal GPU Command Palette (750x475).
+pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
+    let dark = is_dark_theme(s.settings.appearance)
+    let root_st = v.style(style_panel_root(dark))
+    let title_st = v.style(style_title(dark))
+    let sub_st = v.style(style_subtitle(dark))
+    let trail_st = v.style(style_trailing(dark))
+    let sec_st = v.style(style_section_header(dark))
+    let sep_st = v.style(style_separator(dark))
+
+    // Unscoped window-wide keyboard shortcuts (top-level so no container can occlude them)
+    let no_mods = ui.Mods {}
+    let cmd_mod = ui.Mods { cmd: true }
+    v.key(ui.KeyIn.Up, no_mods, Msg.MoveUp)
+    v.key(ui.KeyIn.Down, no_mods, Msg.MoveDown)
+    v.key(ui.KeyIn.Enter, no_mods, Msg.Activate)
+    v.key(ui.KeyIn.Escape, no_mods, Msg.BackOrClear)
+    v.key(ui.KeyIn.Tab, no_mods, Msg.TabPressed)
+    v.key(ui.KeyIn.Char { ch: 'k' }, cmd_mod, Msg.ToggleActionsMenu)
+    v.key(ui.KeyIn.Char { ch: ',' }, cmd_mod, Msg.OpenSettingsWin { tab: SettingsTab.General })
+    v.key(ui.KeyIn.Char { ch: 'q' }, cmd_mod, Msg.Quit)
+    v.key(ui.KeyIn.Char { ch: '1' }, cmd_mod, Msg.RunFavoriteSlot { slot: 1u8 })
+    v.key(ui.KeyIn.Char { ch: '2' }, cmd_mod, Msg.RunFavoriteSlot { slot: 2u8 })
+    v.key(ui.KeyIn.Char { ch: '3' }, cmd_mod, Msg.RunFavoriteSlot { slot: 3u8 })
+    v.key(ui.KeyIn.Char { ch: '4' }, cmd_mod, Msg.RunFavoriteSlot { slot: 4u8 })
+    v.key(ui.KeyIn.Char { ch: '5' }, cmd_mod, Msg.RunFavoriteSlot { slot: 5u8 })
+    v.key(ui.KeyIn.Char { ch: '6' }, cmd_mod, Msg.RunFavoriteSlot { slot: 6u8 })
+    v.key(ui.KeyIn.Char { ch: '7' }, cmd_mod, Msg.RunFavoriteSlot { slot: 7u8 })
+    v.key(ui.KeyIn.Char { ch: '8' }, cmd_mod, Msg.RunFavoriteSlot { slot: 8u8 })
+    v.key(ui.KeyIn.Char { ch: '9' }, cmd_mod, Msg.RunFavoriteSlot { slot: 9u8 })
+    v.key(ui.KeyIn.Hotkey { id: 1u32 }, no_mods, Msg.TogglePaletteVisibility)
+
+    v.stack("palette_stack", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        // Main vertical palette layout: Header -> Content -> Floating Footer
+        v.col("palette_body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            // 1. Sleek Floating Search Header (56pt height)
+            v.row(
+                "header",
+                ui.Box {
+                    w: .Fill
+                    h: ui.Sizing.fixed(56.0)
+                    gap: 10.0
+                    align: .Center
+                    pad: ui.Insets.xy(16.0, 10.0)
+                },
+            ) { mut v =>
+                if s.palette.mode == core.PaletteMode.Launcher {
+                    v.icon(
+                        "search_glyph",
+                        "magnifyingglass",
+                        ui.Size { w: 18.0, h: 18.0 },
+                        ui.IconSpec {
+                            kind: ui.IconKind.Symbol
+                            weight: 2u8
+                            pt_size: 16.0
+                            tint: ui.IconTint.Color { color: col_blood_bright() }
+                        },
+                    )
+                } else {
+                    v.row("back_btn", ui.Box { w: ui.Sizing.fixed(28.0), h: ui.Sizing.fixed(28.0), align: .Center, justify: .Center, style: v.style(style_bar_pill(false, dark)) }) { mut v =>
+                        v.on_click(Msg.BackOrClear)
+                        v.icon(
+                            "bk_ic",
+                            "chevron.left",
+                            ui.Size { w: 14.0, h: 14.0 },
+                            ui.IconSpec {
+                                kind: ui.IconKind.Symbol
+                                weight: 2u8
+                                pt_size: 13.0
+                                tint: ui.IconTint.Color { color: col_text_primary(dark) }
+                            },
+                        )
+                    }
+                }
+
+                if core.palette_mode_hides_search(s.palette.mode) {
+                    v.text("mode_hdr", core.palette_mode_title(s.palette.mode), v.style(style_heading(dark)))
+                } else {
+                    let input_st = v.style(style_search_field(dark))
+                    let spec = ui.FieldSpec {
+                        w: .Fill
+                        h: ui.Sizing.fixed(36.0)
+                        style: input_st
+                    }
+                    v.field(
+                        "palette_query",
+                        core.palette_mode_placeholder(s.palette.mode),
+                        s.palette.query,
+                        spec,
+                    ) { move text => Msg.QueryChanged { text: move text } }
+                    // Owner-level bindings directly on the focused search field so Esc/Arrows/Enter/Tab never get swallowed
+                    v.on_key(ui.KeyIn.Escape, no_mods, Msg.BackOrClear)
+                    v.on_key(ui.KeyIn.Up, no_mods, Msg.MoveUp)
+                    v.on_key(ui.KeyIn.Down, no_mods, Msg.MoveDown)
+                    v.on_key(ui.KeyIn.Enter, no_mods, Msg.Activate)
+                    v.on_key(ui.KeyIn.Tab, no_mods, Msg.TabPressed)
+                }
+
+                // Contextual right-hand header accessory
+                if s.palette.mode == core.PaletteMode.Launcher && s.settings.ai_config.enabled {
+                    v.row("quick_ai_hint", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.on_click(Msg.TabPressed)
+                        v.text("qa_lbl", "Quick AI", trail_st)
+                        draw_keycap(mut v, "qa_tab", "Tab", dark)
+                    }
+                } else if s.palette.mode == core.PaletteMode.Snippets {
+                    v.button_styled("hdr_new_sn", "+ New", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.NewSnippet })
+                } else if s.palette.mode == core.PaletteMode.Quicklinks {
+                    v.button_styled("hdr_new_ql", "+ New", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.NewQuicklink })
+                } else if s.palette.mode == core.PaletteMode.Notes {
+                    v.row("hdr_notes_acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.button_styled("hdr_note_win", "Window", v.style(style_bar_pill(false, dark)), Msg.OpenNotesWin)
+                        v.button_styled("hdr_new_nt", "+ New", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.NewNote })
+                    }
+                } else if s.palette.mode == core.PaletteMode.CustomCommands {
+                    v.button_styled("hdr_new_cc", "+ New", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.NewCustomCommand })
+                } else if s.palette.mode == core.PaletteMode.WindowSwitcher {
+                    v.button_styled("hdr_ref_win", "Refresh", v.style(style_bar_pill(false, dark)), Msg.RefreshWindows)
+                } else if s.palette.mode == core.PaletteMode.MenuSearch {
+                    v.button_styled("hdr_ref_mnu", "Refresh", v.style(style_bar_pill(false, dark)), Msg.RefreshMenus)
+                } else if s.palette.mode == core.PaletteMode.Schedule {
+                    v.button_styled("hdr_ref_cal", "Refresh", v.style(style_bar_pill(false, dark)), Msg.RefreshCalendar)
+                }
+            }
+
+            // Subtle hairline divider under header
+            v.row("hdr_sep", ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0), style: sep_st }) { mut _v => }
+
+            // 2. Active Screen Body
+            v.col("screen_host", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+                match s.palette.mode {
+                    core.PaletteMode.Launcher => draw_launcher_body(mut v, s, dark, title_st, sub_st, trail_st, sec_st)
+                    core.PaletteMode.Clipboard => draw_clipboard_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.CalculatorHistory => draw_calc_history_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.Emoji => draw_emoji_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.FileSearch => draw_files_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.Snippets => draw_snippets_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.SnippetEditor => draw_snippet_editor(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.Quicklinks => draw_quicklinks_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.QuicklinkEditor => draw_quicklink_editor(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.Notes => draw_notes_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.NoteEditor => draw_note_editor(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.Schedule => draw_schedule_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.Dictionary => draw_dictionary_screen(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.CustomCommands => draw_custom_commands_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.CustomCommandEditor => draw_custom_cmd_editor(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.QuickAI => draw_quick_ai_screen(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.WindowSwitcher => draw_window_switcher_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.MenuSearch => draw_menu_search_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.Uninstall => draw_uninstall_screen(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.CommandOutput => draw_command_output_screen(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.Settings => draw_inline_settings_redirect(mut v, s, dark, title_st, sub_st)
+                    core.PaletteMode.About => draw_about_screen(mut v, dark, title_st, sub_st)
+                }
+            }
+
+            // 3. Floating Bottom Bar (Menu Circle on left + Action Capsule on right)
+            v.row(
+                "bottom_bar",
+                ui.Box {
+                    w: .Fill
+                    h: ui.Sizing.fixed(48.0)
+                    justify: .SpaceBetween
+                    align: .Center
+                    pad: ui.Insets.xy(12.0, 6.0)
+                },
+            ) { mut v =>
+                // Left: App Menu circle + transient toast pill
+                v.row("bot_left", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.row("app_menu_btn", ui.Box { w: ui.Sizing.fixed(34.0), h: ui.Sizing.fixed(34.0), align: .Center, justify: .Center, style: v.style(style_menu_circle(dark)) }) { mut v =>
+                        v.on_click(Msg.ToggleAppMenu)
+                        v.icon(
+                            "am_ic",
+                            "line.3.horizontal",
+                            ui.Size { w: 14.0, h: 14.0 },
+                            ui.IconSpec {
+                                kind: ui.IconKind.Symbol
+                                weight: 2u8
+                                pt_size: 13.0
+                                tint: ui.IconTint.Color { color: col_text_primary(dark) }
+                            },
+                        )
+                    }
+                    if !s.palette.status_message.is_empty() {
+                        v.text("status_toast", s.palette.status_message, v.style(style_toast_pill(dark)))
+                    }
+                }
+
+                // Right: Floating Glass Action Capsule (`Primary Action [Enter] | Actions [Cmd K]`)
+                v.row("action_capsule", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: v.style(style_footer_capsule(dark)) }) { mut v =>
+                    v.row("primary_act_btn", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: v.style(style_bar_button(dark)) }) { mut v =>
+                        v.on_click(Msg.Activate)
+                        v.text("pa_lbl", primary_action_label(s), title_st)
+                        draw_keycap(mut v, "pa_ret", "Ret", dark)
+                    }
+                    v.row("cap_div", ui.Box { w: ui.Sizing.fixed(1.0), h: ui.Sizing.fixed(16.0), style: sep_st }) { mut _v => }
+                    v.row("actions_btn", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: v.style(style_bar_button(dark)) }) { mut v =>
+                        v.on_click(Msg.ToggleActionsMenu)
+                        v.text("act_lbl", "Actions", sub_st)
+                        draw_keycap(mut v, "act_k", "Cmd+K", dark)
+                    }
+                }
+            }
+        }
+
+        // Overlay 1: Searchable ⌘K Actions or ≡ App Popover Menu
+        if s.open_menu != OpenMenu.None {
+            draw_popover_menu_overlay(mut v, s, dark, title_st, trail_st)
+        }
+
+        // Overlay 2: Native-style Confirmation Dialog (Restart, Empty Trash, Delete, Uninstall)
+        if s.confirm_dialog is .Some(dlg) {
+            draw_confirm_dialog_overlay(mut v, dlg, dark, title_st, sub_st)
+        }
+    }
+}
+
+priv fn draw_launcher_body(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+    sec_st: ui.StyleId,
+) {
+    v.scroll("launcher_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("launcher_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            // Inline Calculator Card
+            if active_calc(s) is .Some(res) {
+                let is_err = calc.result_is_error(res)
+                let card_st = v.style(style_calc_card(is_err, dark))
+                let val_st = v.style(style_calc_value(is_err))
+                let disp = calc.result_display(res)
+                v.row("calc_card", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, style: card_st }) { mut v =>
+                    v.on_click(Msg.CopyCalc)
+                    v.col("calc_l", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                        v.text("ce", res.expression, title_st)
+                        v.text("cb", "${res.source_badge} -> ${res.target_badge}", trail_st)
+                    }
+                    v.col("calc_r", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .End }) { mut v =>
+                        v.text("cv", disp, val_st)
+                        if !is_err {
+                            v.text("ch", "Click or Enter to copy", trail_st)
+                        }
+                    }
+                }
+            }
+
+            // Inline Color Swatch Card (`#60A5FA` or `rgb(96, 165, 250)`)
+            if active_color(s) is .Some(cp) {
+                let card_st = v.style(style_card(dark))
+                let swatch_st = v.style(ui.Style.plain().with_bg(ui.Color.srgb(cp.r, cp.g, cp.b, 1.0)).with_radius(10.0).with_border(1.0, col_border(dark)))
+                v.row("color_card", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, style: card_st }) { mut v =>
+                    v.row("cc_left", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        v.row("cc_sw", ui.Box { w: ui.Sizing.fixed(40.0), h: ui.Sizing.fixed(40.0), style: swatch_st }) { mut _v => }
+                        v.col("cc_info", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                            v.text("cc_hex", cp.hex_upper, v.style(style_heading(dark)))
+                            v.text("cc_sub", "${cp.rgb_css}  ·  ${cp.hsl_css}", sub_st)
+                        }
+                    }
+                    v.row("cc_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.button_styled("cc_cp_hex", "HEX", v.style(style_bar_pill(false, dark)), Msg.CopyColorFormat { text: cp.hex_upper.clone() })
+                        v.button_styled("cc_cp_rgb", "RGB", v.style(style_bar_pill(false, dark)), Msg.CopyColorFormat { text: cp.rgb_css.clone() })
+                        v.button_styled("cc_cp_hsl", "HSL", v.style(style_bar_pill(false, dark)), Msg.CopyColorFormat { text: cp.hsl_css.clone() })
+                    }
+                }
+            }
+
+            // Next Meeting Card on empty query if a meeting link is upcoming
+            if s.palette.query.trim().is_empty() {
+                if s.calendar.next_meeting() is .Some(ev) && !ev.meeting_url.is_empty() {
+                    v.row("meeting_card", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+                        v.row("mc_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            draw_icon_tile(mut v, "mc_ic", "video.fill", core.IconTint.Red)
+                            v.col("mc_t", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.text("mct", ev.title, title_st)
+                                v.text("mcs", "${ev.start_label}  ·  ${ev.calendar_name}", sub_st)
+                            }
+                        }
+                        v.button_styled("mc_join", "Join Meeting", v.style(style_primary_btn()), Msg.Activate)
+                    }
+                }
+            }
+
+            let ranked = launcher_rows(s)
+            let file_hits = launcher_file_hits(s)
+            let total = ranked.len() + file_hits.len()
+            if total == 0u64 {
+                v.text("empty_l", "No matching apps, commands, or files.", sub_st)
+                return
+            }
+
+            let sel = s.palette.clamped_selection(total)
+            let row_st = v.style(style_row(false, dark))
+            let sel_st = v.style(style_row(true, dark))
+            let last_sec = ""
+
+            for i in 0u64..ranked.len() {
+                let row = ranked[i]
+                if row.section != last_sec {
+                    last_sec = row.section.clone()
+                    v.row_at("sec", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(2.0, 5.0) }) { mut v =>
+                        v.text("sh", row.section, sec_st)
+                    }
+                }
+                let st = if i == sel { sel_st } else { row_st }
+                let kind_lbl = core.entry_kind_label(row.entry.kind)
+                v.row_at("lr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                    v.on_click(Msg.ActivateRow { index: i })
+                    v.row("lrl", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        draw_entry_icon(mut v, "ic", row.entry)
+                        v.col("lrt", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                            v.text("t", row.entry.name, title_st)
+                            if !row.entry.subtitle.is_empty() && row.entry.kind != core.EntryKind.Application {
+                                v.text("s", row.entry.subtitle, trail_st)
+                            }
+                        }
+                    }
+                    v.row("lrr", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        if !row.alias_chip.is_empty() {
+                            draw_keycap(mut v, "al", row.alias_chip, dark)
+                        }
+                        if row.favorite_slot is .Some(slot) {
+                            draw_keycap(mut v, "fs", "Cmd+${slot.to_u64()}", dark)
+                        }
+                        v.text("k", kind_lbl, trail_st)
+                    }
+                }
+            }
+
+            if !file_hits.is_empty() {
+                v.row("sec_files", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(2.0, 5.0) }) { mut v =>
+                    v.text("shf", "Files", sec_st)
+                }
+                for j in 0u64..file_hits.len() {
+                    let idx = ranked.len() + j
+                    let f = file_hits[j]
+                    let st = if idx == sel { sel_st } else { row_st }
+                    v.row_at("lf", j, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                        v.on_click(Msg.ActivateRow { index: idx })
+                        v.row("lfl", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            draw_file_icon(mut v, "fic", f.path)
+                            v.col("lft", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.text("t", f.name, title_st)
+                                v.text("s", f.path, trail_st)
+                            }
+                        }
+                        v.text("k", if f.is_dir { "Folder" } else { "File" }, trail_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_popover_menu_overlay(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let align_h = if s.open_menu == OpenMenu.AppMenu { ui.Justify.Start } else { ui.Justify.End }
+    let scrim_st = v.style(ui.Style.plain().with_bg(ui.Color.srgb(0u8, 0u8, 0u8, 0.25)))
+    v.col(
+        "menu_backdrop",
+        ui.Box {
+            w: .Fill
+            h: .Fill
+            justify: .End
+            pad: ui.Insets.xy(12.0, 52.0)
+            style: scrim_st
+        },
+    ) { mut v =>
+        v.on_click(Msg.CloseMenu)
+        v.row("menu_align", ui.Box { w: .Fill, h: .Hug, justify: align_h }) { mut v =>
+            v.col(
+                "menu_card",
+                ui.Box {
+                    w: ui.Sizing.fixed(300.0)
+                    h: .Hug
+                    gap: 4.0
+                    style: v.style(style_popover_panel(dark))
+                },
+            ) { mut v =>
+                let items = active_menu_items(s)
+                let row_st = v.style(style_row(false, dark))
+                let sel_st = v.style(style_row(true, dark))
+                let red_st = v.style(ui.Style.plain().with_color(col_red()).with_font(ui.Font.sized(13.0, 0u8)))
+
+                if items.is_empty() {
+                    v.text("menu_none", "No matching actions", trail_st)
+                } else {
+                    let sel = if s.menu_selection >= items.len() { 0u64 } else { s.menu_selection }
+                    for i in 0u64..items.len() {
+                        let it = items[i]
+                        let st = if i == sel { sel_st } else { row_st }
+                        v.row_at("mi", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                            v.on_click(Msg.RunMenuAction { kind: it.kind })
+                            v.text("lbl", it.title, if it.destructive { red_st } else { title_st })
+                            if !it.shortcut.is_empty() {
+                                draw_keycap(mut v, "sc", it.shortcut, dark)
+                            }
+                        }
+                    }
+                }
+
+                // Searchable filter field at the bottom of the Action Menu
+                let fld_st = v.style(style_form_field(dark))
+                let spec = ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(30.0), style: fld_st }
+                v.field("menu_filter", "Search actions...", s.menu_query, spec) { move text =>
+                    Msg.MenuQueryChanged { text: move text }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_confirm_dialog_overlay(
+    mut v: ui.View<Msg>,
+    dlg: ConfirmDialog,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+) {
+    v.col("dlg_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style.plain().with_bg(col_scrim())) }) { mut v =>
+        v.col(
+            "dlg_card",
+            ui.Box {
+                w: ui.Sizing.fixed(360.0)
+                h: .Hug
+                gap: 12.0
+                align: .Center
+                style: v.style(style_dialog_panel(dark))
+            },
+        ) { mut v =>
+            v.text("dlg_title", dlg.title, v.style(style_heading(dark)))
+            v.text("dlg_msg", dlg.message, sub_st)
+            v.row("dlg_btns", ui.Box { w: .Fill, h: .Hug, gap: 10.0, justify: .Center }) { mut v =>
+                v.button_styled("dlg_cancel", "Cancel (Esc)", v.style(style_secondary_btn(dark)), Msg.ConfirmCancel)
+                v.button_styled("dlg_ok", dlg.confirm_label, v.style(style_destructive_btn()), Msg.ConfirmAccept)
+            }
+        }
+    }
+}

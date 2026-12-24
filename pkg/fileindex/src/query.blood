@@ -1,0 +1,183 @@
+namespace fileindex;
+
+pub const RESULT_LIMIT: u64 = 200
+pub const LAUNCHER_LIMIT: u64 = 5
+pub const LAUNCHER_MIN_LEN: u64 = 3
+pub const PRIOR_WEIGHT: i64 = 1500
+pub const NON_ASCII_BIT: u64 = 1u64 << 40u64
+
+/// Pre-processed search query carrying a 64-bit ASCII presence bitmask for O(1) rejection.
+pub struct PreparedQuery {
+    pub terms: Vec<str>
+    pub whole: str
+    pub mask: u64
+    pub location: Option<str>
+}
+
+priv fn fold_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn byte_bit(b: u8) -> u64 {
+    if b >= 'a' && b <= 'z' {
+        return 1u64 << (b - 'a').to_u64()
+    }
+    if b >= 'A' && b <= 'Z' {
+        return 1u64 << (b - 'A').to_u64()
+    }
+    if b >= '0' && b <= '9' {
+        return 1u64 << (26u64 + (b - '0').to_u64())
+    }
+    if b == '.' { return 1u64 << 36u64 }
+    if b == '_' { return 1u64 << 37u64 }
+    if b == '-' { return 1u64 << 38u64 }
+    if b == ' ' { return 1u64 << 39u64 }
+    if b >= 128u8 { return NON_ASCII_BIT }
+    0u64
+}
+
+/// Compute the 64-bit ASCII character presence bitmask for a name or term.
+pub fn compute_mask(s: str) -> u64 {
+    let m: u64 = 0
+    for i in 0u64..s.len() {
+        m = m | byte_bit(s.byte(i))
+    }
+    m
+}
+
+/// True when a launcher query is specific enough to trigger inline file results.
+pub fn answers_launcher(raw: str) -> bool {
+    let q = raw.trim()
+    if q.len() >= LAUNCHER_MIN_LEN {
+        return true
+    }
+    q == "~" || q.starts_with("/") || q.starts_with("~/")
+}
+
+/// Prepare a raw query string into lowercase terms and a bitmask.
+pub fn prepare_query(raw: str) -> Option<PreparedQuery> {
+    let q = raw.trim()
+    if q.is_empty() {
+        return .None
+    }
+    let location: Option<str> = if q == "~" || q.starts_with("/") || q.starts_with("~/") {
+        .Some(q.clone())
+    } else {
+        .None
+    }
+    let body = if q == "~" {
+        ""
+    } else if q.starts_with("~/") {
+        let rest: view str = q[2u64..q.len()]
+        rest.to_owned()
+    } else {
+        q.clone()
+    }
+    let terms: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for i in 0u64..body.len() {
+        let b = body.byte(i)
+        if b == ' ' || b == '\t' || b == '/' {
+            if !cur.is_empty() {
+                let t = cur.to_str() ?? ""
+                terms.push(fold_ascii(t))
+                cur.clear()
+            }
+        } else {
+            cur.push_byte(b)
+        }
+    }
+    if !cur.is_empty() {
+        let t = cur.to_str() ?? ""
+        terms.push(fold_ascii(t))
+    }
+    if terms.is_empty() && location.is_none() {
+        return .None
+    }
+    let mask: u64 = 0
+    let whole = std.bytes.Bytes.new()
+    for idx in 0u64..terms.len() {
+        let term = terms[idx]
+        mask = mask | compute_mask(term)
+        if idx > 0u64 {
+            whole.push_byte(' ')
+        }
+        whole.push_str(term)
+    }
+    .Some(PreparedQuery {
+        terms: move terms
+        whole: whole.to_str() ?? ""
+        mask: mask
+        location: move location
+    })
+}
+
+priv fn is_word_sep(b: u8) -> bool {
+    b == ' ' || b == '-' || b == '_' || b == '.' || b == '/'
+}
+
+priv fn lead_score(term: str, at: u64, name: str) -> i64 {
+    let bonus: i64 = 0
+    if at == 0u64 {
+        bonus += 2000
+    } else if is_word_sep(name.byte(at - 1u64)) {
+        bonus += 1200
+    } else {
+        bonus += 400 - (at.to_i64() * 8)
+    }
+    if at + term.len() == name.len() {
+        bonus += 300
+    }
+    bonus
+}
+
+/// Score a candidate file name against a prepared query. Returns `.None` if rejected.
+pub fn score_name(q: PreparedQuery, folded_name: str, name_mask: u64, prior: i8) -> Option<i64> {
+    // Fast bitmask pre-filter (O(1) bitwise reject)
+    if (name_mask & q.mask) != q.mask {
+        return .None
+    }
+    if q.terms.is_empty() {
+        return .Some(prior.to_i64() * PRIOR_WEIGHT)
+    }
+    let first_at: u64 = 0
+    for idx in 0u64..q.terms.len() {
+        let at = try {
+            folded_name.find(q.terms[idx])?
+        } catch {
+            NotFound => return .None
+        }
+        if idx == 0u64 {
+            first_at = at
+        }
+    }
+    let whole_at: Option<u64> = if q.terms.len() == 1u64 {
+        .Some(first_at)
+    } else {
+        try {
+            .Some(folded_name.find(q.whole)?)
+        } catch {
+            NotFound => .None
+        }
+    }
+    let score = prior.to_i64() * PRIOR_WEIGHT
+        - 4 * folded_name.len().to_i64()
+        + lead_score(q.terms[0u64], first_at, folded_name)
+    if whole_at is .Some(wa) {
+        if wa == 0u64 && folded_name.len() == q.whole.len() {
+            score += 4000
+        } else if q.terms.len() > 1u64 {
+            score += 1500
+        }
+    }
+    .Some(score)
+}

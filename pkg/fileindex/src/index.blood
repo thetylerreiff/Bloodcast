@@ -1,0 +1,140 @@
+namespace fileindex;
+
+/// One indexed file or directory entry.
+pub struct FileEntry {
+    pub path: str
+    pub name: str
+    pub folded_name: str
+    pub mask: u64
+    pub is_dir: bool
+    pub prior: i8
+}
+
+/// Ranked file search result.
+pub struct FileSearchResult {
+    pub path: str
+    pub name: str
+    pub is_dir: bool
+    pub score: i64
+}
+
+/// In-memory file search index supporting bitmask-accelerated queries.
+pub struct FileIndex {
+    entries: Vec<FileEntry>
+}
+
+priv fn lower_name(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub fn FileIndex.new() -> FileIndex {
+    FileIndex { entries: [] }
+}
+
+pub fn FileIndex.len(idx: FileIndex) -> u64 {
+    idx.entries.len()
+}
+
+pub fn FileIndex.add(mut idx: FileIndex, path: str, name: str, is_dir: bool, prior: i8) {
+    let folded = lower_name(name)
+    let mask = compute_mask(folded)
+    idx.entries.push(FileEntry {
+        path: path.clone()
+        name: name.clone()
+        folded_name: move folded
+        mask: mask
+        is_dir: is_dir
+        prior: prior
+    })
+}
+
+/// Search the index with an optional category filter and result limit.
+pub fn FileIndex.search(idx: FileIndex, raw_query: str, filter: FileFilter, limit: u64) -> Vec<FileSearchResult> {
+    let matches: Vec<FileSearchResult> = []
+    let trimmed = raw_query.trim()
+    if trimmed.is_empty() {
+        for i in 0u64..idx.entries.len() {
+            let e = idx.entries[i]
+            if !filter_accepts(filter, e.name, e.is_dir) {
+                continue
+            }
+            matches.push(FileSearchResult {
+                path: e.path.clone()
+                name: e.name.clone()
+                is_dir: e.is_dir
+                score: e.prior.to_i64() * PRIOR_WEIGHT
+            })
+            if matches.len() >= limit {
+                break
+            }
+        }
+        return matches
+    }
+    let .Some(q) = prepare_query(trimmed) else {
+        return []
+    }
+    for i in 0u64..idx.entries.len() {
+        let e = idx.entries[i]
+        if !filter_accepts(filter, e.name, e.is_dir) {
+            continue
+        }
+        if score_name(q, e.folded_name, e.mask, e.prior) is .Some(sc) {
+            matches.push(FileSearchResult {
+                path: e.path.clone()
+                name: e.name.clone()
+                is_dir: e.is_dir
+                score: sc
+            })
+        }
+    }
+    matches.sort_by { a, b =>
+        if a.score > b.score {
+            Ordering.Less
+        } else if a.score < b.score {
+            Ordering.Greater
+        } else {
+            std.text.cmp(a.name, b.name)
+        }
+    }
+    if matches.len() > limit {
+        matches.truncate(limit)
+    }
+    matches
+}
+
+/// Recursively crawl `root` up to `max_depth` using `std.sys.Fs`, skipping `ignore` entries.
+pub fn crawl_dir(mut idx: FileIndex, root: str, ignore: IgnoreList, max_depth: u64) needs { std.sys.Fs } {
+    crawl_level(mut idx, root, ignore, 0u64, max_depth)
+}
+
+priv fn crawl_level(mut idx: FileIndex, dir: str, ignore: IgnoreList, depth: u64, max_depth: u64) needs { std.sys.Fs } {
+    if depth > max_depth {
+        return
+    }
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return
+    }
+    for e in entries {
+        let child_path = std.path.join(dir, e.name)
+        if ignore.excludes(e.name, child_path) {
+            continue
+        }
+        let is_dir = e.kind == std.sys.FileKind.Dir
+        let prior: i8 = if depth == 0u64 { 2i8 } else if depth == 1u64 { 1i8 } else { 0i8 }
+        idx.add(child_path, e.name, is_dir, prior)
+        if is_dir && depth < max_depth {
+            crawl_level(mut idx, child_path, ignore, depth + 1u64, max_depth)
+        }
+    }
+}

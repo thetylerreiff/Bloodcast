@@ -1,0 +1,235 @@
+namespace core;
+
+/// Supported local and cloud AI providers.
+@derive(Copy, Eq, std.Json)
+pub enum AiProviderKind {
+    OpenAI
+    Anthropic
+    OpenRouter
+    Ollama
+    Custom
+}
+
+pub fn ai_provider_label(p: AiProviderKind) -> str {
+    match p {
+        AiProviderKind.OpenAI => "OpenAI"
+        AiProviderKind.Anthropic => "Anthropic"
+        AiProviderKind.OpenRouter => "OpenRouter"
+        AiProviderKind.Ollama => "Ollama (Local)"
+        AiProviderKind.Custom => "Custom OpenAI-Compatible"
+    }
+}
+
+pub fn ai_default_base_url(p: AiProviderKind) -> str {
+    match p {
+        AiProviderKind.OpenAI => "https://api.openai.com/v1/chat/completions"
+        AiProviderKind.Anthropic => "https://api.anthropic.com/v1/messages"
+        AiProviderKind.OpenRouter => "https://openrouter.ai/api/v1/chat/completions"
+        AiProviderKind.Ollama => "http://127.0.0.1:11434/v1/chat/completions"
+        AiProviderKind.Custom => "http://127.0.0.1:8080/v1/chat/completions"
+    }
+}
+
+pub fn ai_default_model(p: AiProviderKind) -> str {
+    match p {
+        AiProviderKind.OpenAI => "gpt-4o-mini"
+        AiProviderKind.Anthropic => "claude-3-5-sonnet-latest"
+        AiProviderKind.OpenRouter => "anthropic/claude-3.5-sonnet"
+        AiProviderKind.Ollama => "llama3.2"
+        AiProviderKind.Custom => "default"
+    }
+}
+
+/// Built-in AI Quick Actions for clipboard text.
+@derive(Copy, Eq, std.Json)
+pub enum AiQuickAction {
+    FixGrammar
+    Rewrite
+    Translate
+    Summarize
+}
+
+pub fn ai_quick_action_title(a: AiQuickAction) -> str {
+    match a {
+        AiQuickAction.FixGrammar => "Fix Spelling & Grammar"
+        AiQuickAction.Rewrite => "Rewrite Clearly"
+        AiQuickAction.Translate => "Translate to English"
+        AiQuickAction.Summarize => "Summarize"
+    }
+}
+
+pub fn ai_quick_action_prompt(a: AiQuickAction, input: str) -> str {
+    match a {
+        AiQuickAction.FixGrammar => "Fix spelling, punctuation, and grammar while preserving tone and meaning. Return only the corrected text:\n\n${input}"
+        AiQuickAction.Rewrite => "Rewrite the following text so it is clearer, more concise, and natural. Return only the rewritten text:\n\n${input}"
+        AiQuickAction.Translate => "Translate the following text into natural English. Return only the translation:\n\n${input}"
+        AiQuickAction.Summarize => "Summarize the following text into concise bullet points:\n\n${input}"
+    }
+}
+
+/// AI provider configuration (API key stays out of portable backups).
+@derive(std.Json, Eq)
+pub struct AiConfig {
+    pub enabled: bool
+    pub provider: AiProviderKind
+    pub model: str
+    pub base_url: str
+    pub system_prompt: str
+}
+
+pub fn AiConfig.defaults() -> AiConfig {
+    AiConfig {
+        enabled: true
+        provider: AiProviderKind.Ollama
+        model: ai_default_model(AiProviderKind.Ollama)
+        base_url: ai_default_base_url(AiProviderKind.Ollama)
+        system_prompt: "You are Bloodcast AI, a concise and helpful macOS assistant."
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ChatRole {
+    User
+    Assistant
+    System
+}
+
+@derive(std.Json, Eq)
+pub struct ChatMessage {
+    pub role: ChatRole
+    pub content: str
+}
+
+@derive(std.Json, Eq)
+pub struct ChatConversation {
+    pub id: u64
+    pub title: str
+    pub model: str
+    pub messages: Vec<ChatMessage>
+    pub updated_epoch_s: u64
+}
+
+@derive(std.Json)
+pub struct AiChatStore {
+    pub conversations: Vec<ChatConversation>
+    pub active_id: Option<u64>
+    pub next_id: u64
+}
+
+pub fn AiChatStore.new() -> AiChatStore {
+    AiChatStore {
+        conversations: []
+        active_id: .None
+        next_id: 1u64
+    }
+}
+
+pub fn AiChatStore.start_conversation(mut store: AiChatStore, title: str, model: str, now_epoch_s: u64) -> u64 {
+    let id = store.next_id
+    store.next_id += 1u64
+    let next_list: Vec<ChatConversation> = []
+    next_list.push(ChatConversation {
+        id: id
+        title: if title.trim().is_empty() { "New Chat" } else { title.clone() }
+        model: model.clone()
+        messages: []
+        updated_epoch_s: now_epoch_s
+    })
+    for c in store.conversations {
+        next_list.push(clone_conversation(c))
+    }
+    store.conversations = move next_list
+    store.active_id = .Some(id)
+    id
+}
+
+pub fn AiChatStore.append_message(mut store: AiChatStore, conv_id: u64, role: ChatRole, content: str, now_epoch_s: u64) {
+    for i in 0u64..store.conversations.len() {
+        if store.conversations[i].id == conv_id {
+            if store.conversations[i].messages.is_empty() && role == ChatRole.User {
+                store.conversations[i].title = truncate_title(content, 48u64)
+            }
+            store.conversations[i].messages.push(ChatMessage {
+                role: role
+                content: content.clone()
+            })
+            store.conversations[i].updated_epoch_s = now_epoch_s
+            return
+        }
+    }
+}
+
+pub fn AiChatStore.active_conversation(store: AiChatStore) -> Option<ChatConversation> {
+    let .Some(aid) = store.active_id else {
+        if store.conversations.is_empty() {
+            return .None
+        }
+        return .Some(clone_conversation(store.conversations[0u64]))
+    }
+    for c in store.conversations {
+        if c.id == aid {
+            return .Some(clone_conversation(c))
+        }
+    }
+    .None
+}
+
+pub fn AiChatStore.delete_conversation(mut store: AiChatStore, conv_id: u64) {
+    let kept: Vec<ChatConversation> = []
+    for c in store.conversations {
+        if c.id != conv_id {
+            kept.push(clone_conversation(c))
+        }
+    }
+    store.conversations = move kept
+    if store.active_id == .Some(conv_id) {
+        store.active_id = if store.conversations.is_empty() {
+            .None
+        } else {
+            .Some(store.conversations[0u64].id)
+        }
+    }
+}
+
+priv fn truncate_title(s: str, max_bytes: u64) -> str {
+    let trimmed = s.trim()
+    if trimmed.len() <= max_bytes {
+        return trimmed
+    }
+    let cut = trimmed.floor_char_boundary(max_bytes)
+    let prefix: view str = trimmed[0u64..cut]
+    "${prefix}..."
+}
+
+priv fn clone_conversation(c: ChatConversation) -> ChatConversation {
+    let msgs: Vec<ChatMessage> = []
+    for m in c.messages {
+        msgs.push(ChatMessage { role: m.role, content: m.content.clone() })
+    }
+    ChatConversation {
+        id: c.id
+        title: c.title.clone()
+        model: c.model.clone()
+        messages: move msgs
+        updated_epoch_s: c.updated_epoch_s
+    }
+}
+
+pub fn save_ai_chats(store: AiChatStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_ai_chats(path: str) -> AiChatStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return AiChatStore.new()
+        std.Malformed { .. } => return AiChatStore.new()
+    }
+    try {
+        std.json.decode<AiChatStore>(text)?
+    } catch {
+        std.json.Bad { .. } => AiChatStore.new()
+    }
+}

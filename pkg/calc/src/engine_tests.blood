@@ -1,0 +1,91 @@
+namespace calc;
+
+test "basic arithmetic and precedence" {
+    let r1 = evaluate("2 + 3 * 4")
+    assert r1 is .Some(_)
+    let .Some(a1) = move r1 else { return }
+    assert result_display(a1) == "14"
+
+    let r2 = evaluate("(2 + 3) * 4")
+    let .Some(a2) = move r2 else { assert false; return }
+    assert result_display(a2) == "20"
+
+    let r3 = evaluate("2^3^2")
+    let .Some(a3) = move r3 else { assert false; return }
+    assert result_display(a3) == "512"
+
+    let r4 = evaluate("1000 * 1000")
+    let .Some(a4) = move r4 else { assert false; return }
+    assert result_display(a4) == "1,000,000"
+    assert result_copy_text(a4) == "1000000"
+}
+
+test "lone decimal and app names return none while radix returns card" {
+    assert evaluate("42").is_none()
+    assert evaluate("safari").is_none()
+    assert evaluate("").is_none()
+
+    let r = evaluate("0xff")
+    let .Some(ans) = move r else { assert false; return }
+    assert result_display(ans) == "255"
+    assert ans.source_badge == "Hex"
+    assert ans.target_badge == "Decimal"
+}
+
+test "radix conversions" {
+    let r1 = evaluate("255 to hex")
+    let .Some(a1) = move r1 else { assert false; return }
+    assert result_display(a1) == "0xff"
+
+    let r2 = evaluate("42 in bin")
+    let .Some(a2) = move r2 else { assert false; return }
+    assert result_display(a2) == "0b101010"
+
+    let r3 = evaluate("0b1111_1111 to dec")
+    let .Some(a3) = move r3 else { assert false; return }
+    assert result_display(a3) == "255"
+}
+
+test "percentages and functions" {
+    let r1 = evaluate("20% of 150")
+    let .Some(a1) = move r1 else { assert false; return }
+    assert result_display(a1) == "30"
+
+    let r2 = evaluate("100 + 15%")
+    let .Some(a2) = move r2 else { assert false; return }
+    assert result_display(a2) == "115"
+
+    let r3 = evaluate("200 - 10%")
+    let .Some(a3) = move r3 else { assert false; return }
+    assert result_display(a3) == "180"
+
+    let r4 = evaluate("sqrt(144) + max(3, 8)")
+    let .Some(a4) = move r4 else { assert false; return }
+    assert result_display(a4) == "20"
+}
+
+test "unit conversions and category mismatch" {
+    let r1 = evaluate("100 c to f")
+    let .Some(a1) = move r1 else { assert false; return }
+    assert result_display(a1) == "212 °F"
+
+    let r2 = evaluate("2 hr to min")
+    let .Some(a2) = move r2 else { assert false; return }
+    assert result_display(a2) == "120 min"
+
+    let r3 = evaluate("1024 mib to gib")
+    let .Some(a3) = move r3 else { assert false; return }
+    assert result_display(a3) == "1 GiB"
+
+    let r4 = evaluate("10 kg to mi")
+    let .Some(a4) = move r4 else { assert false; return }
+    assert result_is_error(a4)
+}
+
+test "trailing operator keeps partial result" {
+    let r = evaluate("2 + 3 +")
+    let .Some(a) = move r else { assert false; return }
+    assert result_display(a) == "5"
+
+    assert evaluate("2 +").is_none()
+}

@@ -1,0 +1,295 @@
+namespace core;
+
+/// What a resolved quicklink targets, detected by shape alone (mirrors `QuicklinkDestination.swift`).
+@derive(Eq)
+pub enum QuicklinkDestination {
+    Web { url: str }
+    Network { url: str }
+    Deeplink { url: str }
+    Path { path: str }
+}
+
+/// RFC 3986 percent-encoding for quicklink `{query}` substitutions.
+pub fn percent_encode(input: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(input.len())
+    for i in 0u64..input.len() {
+        let b = input.byte(i)
+        let unreserved = (b >= 'a' && b <= 'z')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9')
+            || b == '-' || b == '_' || b == '.' || b == '~'
+        if unreserved {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((b >> 4u8).to_u64()))
+            out.push_byte(hex.byte((b & 15u8).to_u64()))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn extract_scheme(s: str) -> Option<str> {
+    let colon = try {
+        s.find(":")?
+    } catch {
+        NotFound => return .None
+    }
+    if colon < 2u64 {
+        return .None
+    }
+    let first = s.byte(0u64)
+    if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+        return .None
+    }
+    for i in 1u64..colon {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9')
+            || b == '+' || b == '-'
+        if !ok {
+            return .None
+        }
+    }
+    if colon + 1u64 >= s.len() {
+        return .None
+    }
+    // Reject `host:8080` where remainder is pure digits
+    let all_digits = for j in (colon + 1u64)..s.len() {
+        let ch = s.byte(j)
+        if !(ch >= '0' && ch <= '9') {
+            break false
+        }
+    } else {
+        true
+    }
+    if all_digits {
+        return .None
+    }
+    let head: view str = s[0u64..colon]
+    .Some(ascii_fold(head.to_owned()))
+}
+
+priv fn looks_like_bare_host(s: str) -> bool {
+    if s.contains(" ") || s.contains("\t") {
+        return false
+    }
+    // Slice host before `/`, `?`, or `#`
+    let host_end = s.len()
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b == '/' || b == '?' || b == '#' {
+            host_end = i
+            break
+        }
+    }
+    let host_view: view str = s[0u64..host_end]
+    let host = host_view.to_owned()
+    // Strip optional `:port`
+    let colon: Option<u64> = try {
+        .Some(host.find(":")?)
+    } catch {
+        NotFound => .None
+    }
+    if colon is .Some(ci) {
+        if ci + 1u64 >= host.len() {
+            return false
+        }
+        for k in (ci + 1u64)..host.len() {
+            let d = host.byte(k)
+            if !(d >= '0' && d <= '9') {
+                return false
+            }
+        }
+        let stripped: view str = host[0u64..ci]
+        host = stripped.to_owned()
+    }
+    let parts = host.split(".")
+    if parts.len() < 2u64 {
+        return false
+    }
+    for p in parts {
+        if p.is_empty() {
+            return false
+        }
+    }
+    let tld = parts[parts.len() - 1u64]
+    if tld.len() < 2u64 {
+        return false
+    }
+    for j in 0u64..tld.len() {
+        let b = tld.byte(j)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) {
+            return false
+        }
+    }
+    true
+}
+
+/// Detect whether `raw` is a local path, web URL, network share, or app deeplink.
+pub fn detect_destination(raw: str, home_dir: str) -> Option<QuicklinkDestination> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    if trimmed.starts_with("/") {
+        return .Some(QuicklinkDestination.Path { path: trimmed })
+    }
+    if trimmed == "~" {
+        return .Some(QuicklinkDestination.Path { path: home_dir.clone() })
+    }
+    if trimmed.starts_with("~/") {
+        let tail: view str = trimmed[1u64..trimmed.len()]
+        return .Some(QuicklinkDestination.Path { path: "${home_dir}${tail}" })
+    }
+    if extract_scheme(trimmed) is .Some(scheme) {
+        let cleaned = trimmed.replace(" ", "%20")
+        if scheme == "file" {
+            if cleaned.starts_with("file://") {
+                let p: view str = cleaned[7u64..cleaned.len()]
+                return .Some(QuicklinkDestination.Path { path: p.to_owned() })
+            }
+            return .None
+        }
+        if scheme == "http" || scheme == "https" {
+            return .Some(QuicklinkDestination.Web { url: move cleaned })
+        }
+        if scheme == "smb" || scheme == "afp" || scheme == "nfs" || scheme == "ftp" || scheme == "sftp" || scheme == "ftps" {
+            return .Some(QuicklinkDestination.Network { url: move cleaned })
+        }
+        return .Some(QuicklinkDestination.Deeplink { url: move cleaned })
+    }
+    if looks_like_bare_host(trimmed) {
+        return .Some(QuicklinkDestination.Web { url: "https://${trimmed}" })
+    }
+    .None
+}
+
+/// A saved Quicklink shortcut.
+@derive(std.Json, Eq)
+pub struct Quicklink {
+    pub id: u64
+    pub name: str
+    pub link: str
+    pub alias: str
+}
+
+/// Resolve a quicklink's `{query}` placeholder (percent-encoding web URLs, keeping local paths raw).
+pub fn resolve_quicklink(ql: Quicklink, query_arg: str, home_dir: str) -> Option<QuicklinkDestination> {
+    let is_local = ql.link.starts_with("/") || ql.link.starts_with("~")
+    let sub = if is_local { query_arg.clone() } else { percent_encode(query_arg) }
+    let expanded = ql.link.replace("{query}", sub)
+    detect_destination(expanded, home_dir)
+}
+
+@derive(std.Json)
+pub struct QuicklinkStore {
+    pub items: Vec<Quicklink>
+    pub next_id: u64
+}
+
+pub fn QuicklinkStore.new() -> QuicklinkStore {
+    QuicklinkStore { items: [], next_id: 1u64 }
+}
+
+pub fn Quicklink.has_placeholder(ql: Quicklink) -> bool {
+    ql.link.contains("{query}") || ql.link.contains("{argument}")
+}
+
+pub fn QuicklinkStore.add(mut store: QuicklinkStore, name: str, link: str, alias: str) -> u64 {
+    let id = store.next_id
+    store.next_id += 1u64
+    store.items.push(Quicklink {
+        id: id
+        name: name.clone()
+        link: link.clone()
+        alias: alias.clone()
+    })
+    id
+}
+
+pub fn QuicklinkStore.update(mut store: QuicklinkStore, id: u64, name: str, link: str, alias: str) -> bool {
+    for i in 0u64..store.items.len() {
+        if store.items[i].id == id {
+            store.items[i].name = name.clone()
+            store.items[i].link = link.clone()
+            store.items[i].alias = alias.clone()
+            return true
+        }
+    }
+    false
+}
+
+pub fn QuicklinkStore.delete(mut store: QuicklinkStore, id: u64) -> bool {
+    let kept: Vec<Quicklink> = []
+    let removed = false
+    for item in store.items {
+        if item.id == id {
+            removed = true
+        } else {
+            kept.push(Quicklink {
+                id: item.id
+                name: item.name.clone()
+                link: item.link.clone()
+                alias: item.alias.clone()
+            })
+        }
+    }
+    store.items = move kept
+    removed
+}
+
+pub fn QuicklinkStore.find_by_id(store: QuicklinkStore, id: u64) -> Option<Quicklink> {
+    for item in store.items {
+        if item.id == id {
+            return .Some(Quicklink {
+                id: item.id
+                name: item.name.clone()
+                link: item.link.clone()
+                alias: item.alias.clone()
+            })
+        }
+    }
+    .None
+}
+
+pub fn save_quicklinks(store: QuicklinkStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_quicklinks(path: str) -> QuicklinkStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return QuicklinkStore.new()
+        std.Malformed { .. } => return QuicklinkStore.new()
+    }
+    try {
+        std.json.decode<QuicklinkStore>(text)?
+    } catch {
+        std.json.Bad { .. } => QuicklinkStore.new()
+    }
+}
+
+pub fn QuicklinkStore.search(store: QuicklinkStore, query: str) -> Vec<Quicklink> {
+    let q = query.trim()
+    let out: Vec<Quicklink> = []
+    for item in store.items {
+        if q.is_empty()
+            || fuzzy_match(q, item.name).is_some()
+            || fuzzy_match(q, item.alias).is_some()
+            || fuzzy_match(q, item.link).is_some()
+        {
+            out.push(Quicklink {
+                id: item.id
+                name: item.name.clone()
+                link: item.link.clone()
+                alias: item.alias.clone()
+            })
+        }
+    }
+    out
+}

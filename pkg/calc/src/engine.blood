@@ -1,0 +1,685 @@
+namespace calc;
+
+priv const PI: f64 = 3.14159265358979323846
+priv const E: f64 = 2.71828182845904523536
+priv const TAU: f64 = 6.28318530717958647692
+
+priv enum Token {
+    Num { value: f64 }
+    RadixInt { value: u64, radix: Radix }
+    Word { text: str }
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    Caret
+    LParen
+    RParen
+    Comma
+}
+
+priv fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_hex_digit(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+priv fn strip_trailing_question(s: str) -> str {
+    let trimmed = s.trim()
+    if trimmed.ends_with("?") {
+        let head: view str = trimmed[0u64..(trimmed.len() - 1u64)]
+        head.trim()
+    } else {
+        trimmed
+    }
+}
+
+priv fn tokenize(input: str) -> Option<Vec<Token>> {
+    let tokens: Vec<Token> = []
+    let n = input.len()
+    let i: u64 = 0
+    while i < n {
+        let b = input.byte(i)
+        if is_space(b) {
+            i += 1u64
+            continue
+        }
+        if b == '+' {
+            tokens.push(Token.Plus)
+            i += 1u64
+            continue
+        }
+        if b == '-' {
+            tokens.push(Token.Minus)
+            i += 1u64
+            continue
+        }
+        if b == '*' {
+            if i + 1u64 < n && input.byte(i + 1u64) == '*' {
+                tokens.push(Token.Caret)
+                i += 2u64
+            } else {
+                tokens.push(Token.Star)
+                i += 1u64
+            }
+            continue
+        }
+        if b == '/' {
+            tokens.push(Token.Slash)
+            i += 1u64
+            continue
+        }
+        if b == '%' {
+            tokens.push(Token.Percent)
+            i += 1u64
+            continue
+        }
+        if b == '^' {
+            tokens.push(Token.Caret)
+            i += 1u64
+            continue
+        }
+        if b == '(' {
+            tokens.push(Token.LParen)
+            i += 1u64
+            continue
+        }
+        if b == ')' {
+            tokens.push(Token.RParen)
+            i += 1u64
+            continue
+        }
+        if b == ',' {
+            tokens.push(Token.Comma)
+            i += 1u64
+            continue
+        }
+        // Radix prefix literals: 0x..., 0b..., 0o...
+        if b == '0' && i + 2u64 < n {
+            let next = input.byte(i + 1u64)
+            let maybe_radix: Option<Radix> = match next {
+                'x' | 'X' => .Some(Radix.Hex)
+                'b' | 'B' => .Some(Radix.Binary)
+                'o' | 'O' => .Some(Radix.Octal)
+                _ => .None
+            }
+            if maybe_radix is .Some(radix) {
+                let start = i + 2u64
+                let j = start
+                let digits = std.bytes.Bytes.new()
+                while j < n {
+                    let ch = input.byte(j)
+                    if ch == '_' {
+                        j += 1u64
+                        continue
+                    }
+                    let ok = match radix {
+                        Radix.Binary => ch == '0' || ch == '1'
+                        Radix.Octal => ch >= '0' && ch <= '7'
+                        Radix.Hex => is_hex_digit(ch)
+                        Radix.Decimal => is_ascii_digit(ch)
+                    }
+                    if !ok {
+                        break
+                    }
+                    digits.push_byte(ch)
+                    j += 1u64
+                }
+                if digits.is_empty() {
+                    return .None
+                }
+                let digit_str = digits.to_str() ?? ""
+                let parsed = try {
+                    std.num.parse_u64_radix(digit_str, radix_value(radix))?
+                } catch {
+                    std.Malformed { .. } => return .None
+                    std.Overflow => return .None
+                }
+                tokens.push(Token.RadixInt { value: parsed, radix: radix })
+                i = j
+                continue
+            }
+        }
+        // Decimal / floating-point numbers (with optional underscores or scientific notation)
+        if is_ascii_digit(b) || (b == '.' && i + 1u64 < n && is_ascii_digit(input.byte(i + 1u64))) {
+            let buf = std.bytes.Bytes.new()
+            let saw_dot = false
+            while i < n {
+                let ch = input.byte(i)
+                if is_ascii_digit(ch) {
+                    buf.push_byte(ch)
+                    i += 1u64
+                } else if ch == '_' {
+                    i += 1u64
+                } else if ch == '.' && !saw_dot {
+                    saw_dot = true
+                    buf.push_byte(ch)
+                    i += 1u64
+                } else {
+                    break
+                }
+            }
+            // Scientific notation e.g. 1e5, 2.5e-3
+            if i < n && (input.byte(i) == 'e' || input.byte(i) == 'E') {
+                let save = i
+                let exp_buf = std.bytes.Bytes.new()
+                exp_buf.push_byte(input.byte(i))
+                i += 1u64
+                if i < n && (input.byte(i) == '+' || input.byte(i) == '-') {
+                    exp_buf.push_byte(input.byte(i))
+                    i += 1u64
+                }
+                let exp_digits: u64 = 0
+                while i < n && is_ascii_digit(input.byte(i)) {
+                    exp_buf.push_byte(input.byte(i))
+                    exp_digits += 1u64
+                    i += 1u64
+                }
+                if exp_digits > 0u64 {
+                    buf.push_bytes(exp_buf.view_of())
+                } else {
+                    i = save
+                }
+            }
+            let num_str = buf.to_str() ?? ""
+            let val = try {
+                std.num.parse_f64(num_str)?
+            } catch {
+                std.Malformed { .. } => return .None
+            }
+            tokens.push(Token.Num { value: val })
+            continue
+        }
+        // Identifiers / unit words (including compound speed units like km/h, m/s)
+        if is_ascii_alpha(b) {
+            let start = i
+            while i < n && is_ascii_alpha(input.byte(i)) {
+                i += 1u64
+            }
+            // Handle compound unit tokens like km/h, m/s
+            if i + 1u64 < n && input.byte(i) == '/' && is_ascii_alpha(input.byte(i + 1u64)) {
+                let k = i + 1u64
+                while k < n && is_ascii_alpha(input.byte(k)) {
+                    k += 1u64
+                }
+                let cand_view: view str = input[start..k]
+                let cand_lower = ascii_lower(cand_view.to_owned())
+                if parse_unit(cand_lower).is_some() {
+                    tokens.push(Token.Word { text: move cand_lower })
+                    i = k
+                    continue
+                }
+            }
+            let word_view: view str = input[start..i]
+            tokens.push(Token.Word { text: ascii_lower(word_view.to_owned()) })
+            continue
+        }
+        // Unrecognized symbol (likely not a calculator expression)
+        return .None
+    }
+    .Some(move tokens)
+}
+
+priv fn parse_target_radix(word: str) -> Option<Radix> {
+    match word {
+        "hex" | "hexadecimal" | "base16" => .Some(Radix.Hex)
+        "bin" | "binary" | "base2" => .Some(Radix.Binary)
+        "oct" | "octal" | "base8" => .Some(Radix.Octal)
+        "dec" | "decimal" | "base10" => .Some(Radix.Decimal)
+        _ => .None
+    }
+}
+
+priv fn is_conversion_word(word: str) -> bool {
+    word == "to" || word == "in" || word == "into" || word == "as"
+}
+
+priv fn token_is_trailing_op(tok: Token) -> bool {
+    match tok {
+        Token.Plus | Token.Minus | Token.Star | Token.Slash | Token.Caret => true
+        _ => false
+    }
+}
+
+@derive(Copy)
+priv struct Parser {
+    pos: u64
+    failed: bool
+}
+
+priv fn peek(p: Parser, tokens: [Token]) -> Option<view Token> {
+    if p.pos < tokens.len() {
+        .Some(tokens[p.pos])
+    } else {
+        .None
+    }
+}
+
+priv fn parse_expr(mut p: Parser, tokens: [Token]) -> f64 {
+    let lhs = parse_term(mut p, tokens)
+    while !p.failed && p.pos < tokens.len() {
+        match tokens[p.pos] {
+            Token.Plus => {
+                p.pos += 1u64
+                let rhs = parse_term(mut p, tokens)
+                // Support `100 + 15%` -> 115
+                if !p.failed && p.pos < tokens.len() && tokens[p.pos] is Token.Percent {
+                    p.pos += 1u64
+                    lhs = lhs + lhs * (rhs / 100.0)
+                } else {
+                    lhs = lhs + rhs
+                }
+            }
+            Token.Minus => {
+                p.pos += 1u64
+                let rhs = parse_term(mut p, tokens)
+                // Support `200 - 10%` -> 180
+                if !p.failed && p.pos < tokens.len() && tokens[p.pos] is Token.Percent {
+                    p.pos += 1u64
+                    lhs = lhs - lhs * (rhs / 100.0)
+                } else {
+                    lhs = lhs - rhs
+                }
+            }
+            _ => break
+        }
+    }
+    lhs
+}
+
+priv fn parse_term(mut p: Parser, tokens: [Token]) -> f64 {
+    let lhs = parse_power(mut p, tokens)
+    while !p.failed && p.pos < tokens.len() {
+        match tokens[p.pos] {
+            Token.Star => {
+                p.pos += 1u64
+                let rhs = parse_power(mut p, tokens)
+                lhs = lhs * rhs
+            }
+            Token.Slash => {
+                p.pos += 1u64
+                let rhs = parse_power(mut p, tokens)
+                if rhs == 0.0 {
+                    p.failed = true
+                    return 0.0
+                }
+                lhs = lhs / rhs
+            }
+            Token.Percent => {
+                // `20% of 150`
+                if p.pos + 1u64 < tokens.len() {
+                    if tokens[p.pos + 1u64] is Token.Word { text } && text == "of" {
+                        p.pos += 2u64
+                        let rhs = parse_power(mut p, tokens)
+                        lhs = (lhs / 100.0) * rhs
+                        continue
+                    }
+                }
+                // Modulo if followed by a number/paren/word, else trailing percent handled above
+                if p.pos + 1u64 < tokens.len() {
+                    let next_starts_val = match tokens[p.pos + 1u64] {
+                        Token.Num { .. } | Token.RadixInt { .. } | Token.LParen | Token.Word { .. } => true
+                        _ => false
+                    }
+                    if next_starts_val {
+                        p.pos += 1u64
+                        let rhs = parse_power(mut p, tokens)
+                        if rhs == 0.0 {
+                            p.failed = true
+                            return 0.0
+                        }
+                        lhs = lhs - std.f64.trunc(lhs / rhs) * rhs
+                        continue
+                    }
+                }
+                break
+            }
+            // Implicit multiplication: `2(3 + 4)` or `2pi`
+            Token.LParen | Token.Word { .. } => {
+                let rhs = parse_power(mut p, tokens)
+                lhs = lhs * rhs
+            }
+            _ => break
+        }
+    }
+    lhs
+}
+
+priv fn parse_power(mut p: Parser, tokens: [Token]) -> f64 {
+    let base = parse_unary(mut p, tokens)
+    if !p.failed && p.pos < tokens.len() && tokens[p.pos] is Token.Caret {
+        p.pos += 1u64
+        let exp = parse_power(mut p, tokens)
+        return std.f64.pow(base, exp)
+    }
+    base
+}
+
+priv fn parse_unary(mut p: Parser, tokens: [Token]) -> f64 {
+    if p.pos >= tokens.len() {
+        p.failed = true
+        return 0.0
+    }
+    match tokens[p.pos] {
+        Token.Plus => {
+            p.pos += 1u64
+            parse_unary(mut p, tokens)
+        }
+        Token.Minus => {
+            p.pos += 1u64
+            0.0 - parse_unary(mut p, tokens)
+        }
+        _ => parse_primary(mut p, tokens)
+    }
+}
+
+priv fn eval_func1(name: str, x: f64) -> Option<f64> {
+    match name {
+        "sqrt" => if x < 0.0 { .None } else { .Some(std.f64.pow(x, 0.5)) }
+        "cbrt" => .Some(std.f64.cbrt(x))
+        "abs" => .Some(if x < 0.0 { 0.0 - x } else { x })
+        "sin" => .Some(std.f64.sin(x))
+        "cos" => .Some(std.f64.sin(x + PI / 2.0))
+        "tan" => {
+            let c = std.f64.sin(x + PI / 2.0)
+            if c == 0.0 { .None } else { .Some(std.f64.sin(x) / c) }
+        }
+        "asin" => .Some(std.f64.asin(x))
+        "acos" => .Some(std.f64.acos(x))
+        "atan" => .Some(std.f64.atan(x))
+        "ln" => if x <= 0.0 { .None } else { .Some(std.f64.ln(x)) }
+        "log" | "log10" => if x <= 0.0 { .None } else { .Some(std.f64.log10(x)) }
+        "log2" => if x <= 0.0 { .None } else { .Some(std.f64.log2(x)) }
+        "exp" => .Some(std.f64.exp(x))
+        "floor" => .Some(std.f64.floor(x))
+        "ceil" => .Some(std.f64.ceil(x))
+        "round" => .Some(std.f64.round(x))
+        "trunc" => .Some(std.f64.trunc(x))
+        _ => .None
+    }
+}
+
+priv fn eval_func2(name: str, a: f64, b: f64) -> Option<f64> {
+    match name {
+        "pow" => .Some(std.f64.pow(a, b))
+        "min" => .Some(std.f64.min(a, b))
+        "max" => .Some(std.f64.max(a, b))
+        "hypot" => .Some(std.f64.hypot(a, b))
+        "atan2" => .Some(std.f64.atan2(a, b))
+        _ => .None
+    }
+}
+
+priv fn parse_primary(mut p: Parser, tokens: [Token]) -> f64 {
+    if p.pos >= tokens.len() {
+        p.failed = true
+        return 0.0
+    }
+    match tokens[p.pos] {
+        Token.Num { value } => {
+            p.pos += 1u64
+            value
+        }
+        Token.RadixInt { value, .. } => {
+            p.pos += 1u64
+            value.to_f64()
+        }
+        Token.LParen => {
+            p.pos += 1u64
+            let inner = parse_expr(mut p, tokens)
+            if p.failed || p.pos >= tokens.len() || !(tokens[p.pos] is Token.RParen) {
+                p.failed = true
+                return 0.0
+            }
+            p.pos += 1u64
+            inner
+        }
+        Token.Word { text } => {
+            let name = text.clone()
+            p.pos += 1u64
+            // Function call `fn(a)` or `fn(a, b)`
+            if p.pos < tokens.len() && tokens[p.pos] is Token.LParen {
+                p.pos += 1u64
+                let arg1 = parse_expr(mut p, tokens)
+                if p.failed {
+                    return 0.0
+                }
+                if p.pos < tokens.len() && tokens[p.pos] is Token.Comma {
+                    p.pos += 1u64
+                    let arg2 = parse_expr(mut p, tokens)
+                    if p.failed || p.pos >= tokens.len() || !(tokens[p.pos] is Token.RParen) {
+                        p.failed = true
+                        return 0.0
+                    }
+                    p.pos += 1u64
+                    let .Some(res) = eval_func2(name, arg1, arg2) else {
+                        p.failed = true
+                        return 0.0
+                    }
+                    return res
+                }
+                if p.pos >= tokens.len() || !(tokens[p.pos] is Token.RParen) {
+                    p.failed = true
+                    return 0.0
+                }
+                p.pos += 1u64
+                let .Some(res) = eval_func1(name, arg1) else {
+                    p.failed = true
+                    return 0.0
+                }
+                return res
+            }
+            // Constants
+            match name {
+                "pi" => PI
+                "e" => E
+                "tau" => TAU
+                _ => {
+                    p.failed = true
+                    0.0
+                }
+            }
+        }
+        _ => {
+            p.failed = true
+            0.0
+        }
+    }
+}
+
+priv fn eval_tokens_math(tokens: [Token]) -> Option<f64> {
+    if tokens.is_empty() {
+        return .None
+    }
+    let p = Parser { pos: 0u64, failed: false }
+    let val = parse_expr(mut p, tokens)
+    if p.failed || p.pos != tokens.len() || !std.f64.is_finite(val) {
+        return .None
+    }
+    .Some(val)
+}
+
+priv fn try_base_conversion(tokens: [Token], query: str) -> Option<Answer> {
+    let n = tokens.len()
+    if n < 3u64 {
+        return .None
+    }
+    let Token.Word { text: target_word } = tokens[n - 1u64] else { return .None }
+    let .Some(target) = parse_target_radix(target_word) else { return .None }
+    let Token.Word { text: prep } = tokens[n - 2u64] else { return .None }
+    if !is_conversion_word(prep) {
+        return .None
+    }
+    let prefix = tokens[0u64..(n - 2u64)]
+    let source_radix = if prefix.len() == 1u64 {
+        match prefix[0u64] {
+            Token.RadixInt { radix, .. } => radix
+            _ => Radix.Decimal
+        }
+    } else {
+        Radix.Decimal
+    }
+    let .Some(val) = eval_tokens_math(prefix) else { return .None }
+    if val < 0.0 || val > 9.0e15 {
+        return .None
+    }
+    let iv = std.f64.round(val).to_u64()
+    let formatted = format_radix(iv, target)
+    let display = if target == Radix.Decimal { group_decimal_str(formatted) } else { formatted.clone() }
+    .Some(Answer {
+        expression: query.clone()
+        source_badge: radix_name(source_radix)
+        target_badge: radix_name(target)
+        payload: Payload.Value { display: move display, copy_text: move formatted }
+    })
+}
+
+priv fn try_unit_conversion(tokens: [Token], query: str) -> Option<Answer> {
+    let n = tokens.len()
+    if n < 3u64 {
+        return .None
+    }
+    // Pattern A: `<from_unit> to <to_unit>` (implies 1 <from_unit>)
+    if n == 3u64 {
+        if tokens[0u64] is Token.Word { text: w0 }
+            && tokens[1u64] is Token.Word { text: w1 }
+            && tokens[2u64] is Token.Word { text: w2 }
+        {
+            if is_conversion_word(w1) {
+                let .Some(u_from) = parse_unit(w0) else { return .None }
+                let .Some(u_to) = parse_unit(w2) else { return .None }
+                return .Some(build_unit_result(1.0, u_from, u_to, query))
+            }
+        }
+    }
+    // Pattern B: `<expr> <from_unit> to|in|as <to_unit>`
+    if n >= 4u64 {
+        let Token.Word { text: to_w } = tokens[n - 1u64] else { return .None }
+        let Token.Word { text: prep } = tokens[n - 2u64] else { return .None }
+        let Token.Word { text: from_w } = tokens[n - 3u64] else { return .None }
+        if !is_conversion_word(prep) {
+            return .None
+        }
+        let .Some(u_from) = parse_unit(from_w) else { return .None }
+        let .Some(u_to) = parse_unit(to_w) else { return .None }
+        let .Some(val) = eval_tokens_math(tokens[0u64..(n - 3u64)]) else { return .None }
+        return .Some(build_unit_result(val, u_from, u_to, query))
+    }
+    .None
+}
+
+priv fn build_unit_result(input: f64, from: Unit, to: Unit, query: str) -> Answer {
+    let .Some(output) = convert_unit(input, from, to) else {
+        let msg = "Cannot convert ${category_name(unit_category(from))} to ${category_name(unit_category(to))}."
+        return Answer {
+            expression: query.clone()
+            source_badge: unit_name(from)
+            target_badge: unit_name(to)
+            payload: Payload.Error { message: move msg }
+        }
+    }
+    let num_disp = format_number(output)
+    let sym = unit_symbol(to)
+    let disp = "$num_disp $sym"
+    let copy = "${format_copy(output)} $sym"
+    Answer {
+        expression: "${format_number(input)} ${unit_symbol(from)}"
+        source_badge: unit_name(from)
+        target_badge: unit_name(to)
+        payload: Payload.Measurement {
+            value: output
+            unit: to
+            display: move disp
+            copy_text: move copy
+        }
+    }
+}
+
+/// Pure calculator entrypoint: evaluates a raw query string into an optional `Answer`.
+/// Zero OS effects — deterministic and fast enough to run on every keystroke.
+pub fn evaluate(raw: str) -> Option<Answer> {
+    let query = strip_trailing_question(raw)
+    if query.is_empty() || query.len() > 256u64 {
+        return .None
+    }
+    let .Some(tokens) = tokenize(query) else {
+        return .None
+    }
+    if tokens.is_empty() {
+        return .None
+    }
+    let tok_view = tokens.view_of()
+
+    // Lone token: only radix literals (`0xff`, `0b1010`) produce a card.
+    // A plain decimal (`42`) or bare word (`safari`) yields `.None` so app search runs.
+    if tok_view.len() == 1u64 {
+        if tok_view[0u64] is Token.RadixInt { value, radix } {
+            let dec_raw = format_radix(value, Radix.Decimal)
+            let display = group_decimal_str(dec_raw)
+            return .Some(Answer {
+                expression: move query
+                source_badge: radix_name(radix)
+                target_badge: "Decimal"
+                payload: Payload.Value { display: move display, copy_text: move dec_raw }
+            })
+        }
+        return .None
+    }
+
+    // Check explicit base conversions (`255 to hex`, `0xff in dec`)
+    if try_base_conversion(tok_view, query) is .Some(res) {
+        return .Some(move res)
+    }
+
+    // Check unit conversions (`10 km to mi`, `72 f to c`, `km to mi`)
+    if try_unit_conversion(tok_view, query) is .Some(res) {
+        return .Some(move res)
+    }
+
+    // Trailing operator tolerance while typing (`2 + 3 +` -> evaluates `2 + 3`)
+    let eval_len = tok_view.len()
+    while eval_len > 1u64 && token_is_trailing_op(tok_view[eval_len - 1u64]) {
+        eval_len -= 1u64
+    }
+    let active = tok_view[0u64..eval_len]
+    if active.len() == 1u64 && active[0u64] is Token.Num { .. } {
+        // E.g. `2 +` has only a single literal left; wait for the second operand
+        return .None
+    }
+
+    let .Some(value) = eval_tokens_math(active) else {
+        return .None
+    }
+    let display = format_number(value)
+    let copy_text = format_copy(value)
+    .Some(Answer {
+        expression: move query
+        source_badge: "Expression"
+        target_badge: "Result"
+        payload: Payload.Number { value: value, display: move display, copy_text: move copy_text }
+    })
+}

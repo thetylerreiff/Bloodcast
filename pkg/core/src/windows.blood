@@ -1,0 +1,445 @@
+namespace core;
+
+/// All 39 Rectangle-style window management commands.
+@derive(Copy, Eq, std.Json)
+pub enum WindowCommandID {
+    LeftHalf
+    RightHalf
+    TopHalf
+    BottomHalf
+    TopLeftQuarter
+    TopRightQuarter
+    BottomLeftQuarter
+    BottomRightQuarter
+    FirstThreeFourths
+    LastThreeFourths
+    FirstThird
+    CenterThird
+    LastThird
+    FirstTwoThirds
+    LastTwoThirds
+    Maximize
+    AlmostMaximize
+    ReasonableSize
+    MaximizeHeight
+    MaximizeWidth
+    Center
+    CenterHalf
+    CenterTwoThirds
+    MakeLarger
+    MakeSmaller
+    Restore
+    MoveLeft
+    MoveRight
+    MoveUp
+    MoveDown
+    MoveToLeftEdge
+    MoveToRightEdge
+    MoveToTopEdge
+    MoveToBottomEdge
+    NextDisplay
+    PreviousDisplay
+    ToggleFullscreen
+    PreviousSpace
+    NextSpace
+}
+
+@derive(Copy, Eq)
+pub enum WindowGroup {
+    Halves
+    Quarters
+    Fourths
+    Thirds
+    Sizing
+    Moving
+    Fullscreen
+    Spaces
+}
+
+pub fn window_group_label(g: WindowGroup) -> str {
+    match g {
+        WindowGroup.Halves => "Halves"
+        WindowGroup.Quarters => "Quarters"
+        WindowGroup.Fourths => "Fourths"
+        WindowGroup.Thirds => "Thirds"
+        WindowGroup.Sizing => "Sizing"
+        WindowGroup.Moving => "Moving"
+        WindowGroup.Fullscreen => "Fullscreen"
+        WindowGroup.Spaces => "Spaces"
+    }
+}
+
+pub struct WindowCommandDef {
+    pub id: WindowCommandID
+    pub slug: str
+    pub name: str
+    pub group: WindowGroup
+    pub badge: str
+    pub resizes: bool
+}
+
+/// Screen/window rectangle in top-left global desktop coordinates (points).
+@derive(Copy, Eq, std.Json)
+pub struct WindowRect {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+}
+
+pub fn window_command_catalog() -> Vec<WindowCommandDef> {
+    [
+        WindowCommandDef { id: WindowCommandID.LeftHalf, slug: "left-half", name: "Left Half", group: WindowGroup.Halves, badge: "rectangle.lefthalf.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.RightHalf, slug: "right-half", name: "Right Half", group: WindowGroup.Halves, badge: "rectangle.righthalf.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.TopHalf, slug: "top-half", name: "Top Half", group: WindowGroup.Halves, badge: "rectangle.tophalf.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.BottomHalf, slug: "bottom-half", name: "Bottom Half", group: WindowGroup.Halves, badge: "rectangle.bottomhalf.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.TopLeftQuarter, slug: "top-left-quarter", name: "Top Left Quarter", group: WindowGroup.Quarters, badge: "rectangle.inset.topleading.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.TopRightQuarter, slug: "top-right-quarter", name: "Top Right Quarter", group: WindowGroup.Quarters, badge: "rectangle.inset.toptrailing.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.BottomLeftQuarter, slug: "bottom-left-quarter", name: "Bottom Left Quarter", group: WindowGroup.Quarters, badge: "rectangle.inset.bottomleading.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.BottomRightQuarter, slug: "bottom-right-quarter", name: "Bottom Right Quarter", group: WindowGroup.Quarters, badge: "rectangle.inset.bottomtrailing.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.FirstThreeFourths, slug: "first-three-fourths", name: "First Three Fourths", group: WindowGroup.Fourths, badge: "rectangle.lefthalf.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.LastThreeFourths, slug: "last-three-fourths", name: "Last Three Fourths", group: WindowGroup.Fourths, badge: "rectangle.righthalf.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.FirstThird, slug: "first-third", name: "First Third", group: WindowGroup.Thirds, badge: "rectangle.leadingthird.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.CenterThird, slug: "center-third", name: "Center Third", group: WindowGroup.Thirds, badge: "rectangle.center.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.LastThird, slug: "last-third", name: "Last Third", group: WindowGroup.Thirds, badge: "rectangle.trailingthird.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.FirstTwoThirds, slug: "first-two-thirds", name: "First Two Thirds", group: WindowGroup.Thirds, badge: "rectangle.leadingthird.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.LastTwoThirds, slug: "last-two-thirds", name: "Last Two Thirds", group: WindowGroup.Thirds, badge: "rectangle.trailingthird.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.Maximize, slug: "maximize", name: "Maximize", group: WindowGroup.Sizing, badge: "arrow.up.left.and.arrow.down.right", resizes: true }
+        WindowCommandDef { id: WindowCommandID.AlmostMaximize, slug: "almost-maximize", name: "Almost Maximize", group: WindowGroup.Sizing, badge: "rectangle.inset.filled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.ReasonableSize, slug: "reasonable-size", name: "Reasonable Size", group: WindowGroup.Sizing, badge: "macwindow", resizes: true }
+        WindowCommandDef { id: WindowCommandID.MaximizeHeight, slug: "maximize-height", name: "Maximize Height", group: WindowGroup.Sizing, badge: "arrow.up.and.down", resizes: true }
+        WindowCommandDef { id: WindowCommandID.MaximizeWidth, slug: "maximize-width", name: "Maximize Width", group: WindowGroup.Sizing, badge: "arrow.left.and.right", resizes: true }
+        WindowCommandDef { id: WindowCommandID.Center, slug: "center", name: "Center", group: WindowGroup.Sizing, badge: "rectangle.center.inset.filled", resizes: false }
+        WindowCommandDef { id: WindowCommandID.CenterHalf, slug: "center-half", name: "Center Half", group: WindowGroup.Sizing, badge: "rectangle.split.3x1", resizes: true }
+        WindowCommandDef { id: WindowCommandID.CenterTwoThirds, slug: "center-two-thirds", name: "Center Two Thirds", group: WindowGroup.Sizing, badge: "rectangle.split.3x1.fill", resizes: true }
+        WindowCommandDef { id: WindowCommandID.MakeLarger, slug: "make-larger", name: "Make Larger", group: WindowGroup.Sizing, badge: "plus.magnifyingglass", resizes: true }
+        WindowCommandDef { id: WindowCommandID.MakeSmaller, slug: "make-smaller", name: "Make Smaller", group: WindowGroup.Sizing, badge: "minus.magnifyingglass", resizes: true }
+        WindowCommandDef { id: WindowCommandID.Restore, slug: "restore", name: "Restore Window", group: WindowGroup.Sizing, badge: "arrow.uturn.backward", resizes: true }
+        WindowCommandDef { id: WindowCommandID.MoveLeft, slug: "move-left", name: "Move Left", group: WindowGroup.Moving, badge: "arrow.left", resizes: false }
+        WindowCommandDef { id: WindowCommandID.MoveRight, slug: "move-right", name: "Move Right", group: WindowGroup.Moving, badge: "arrow.right", resizes: false }
+        WindowCommandDef { id: WindowCommandID.MoveUp, slug: "move-up", name: "Move Up", group: WindowGroup.Moving, badge: "arrow.up", resizes: false }
+        WindowCommandDef { id: WindowCommandID.MoveDown, slug: "move-down", name: "Move Down", group: WindowGroup.Moving, badge: "arrow.down", resizes: false }
+        WindowCommandDef { id: WindowCommandID.MoveToLeftEdge, slug: "move-to-left-edge", name: "Move to Left Edge", group: WindowGroup.Moving, badge: "arrow.left.to.line", resizes: false }
+        WindowCommandDef { id: WindowCommandID.MoveToRightEdge, slug: "move-to-right-edge", name: "Move to Right Edge", group: WindowGroup.Moving, badge: "arrow.right.to.line", resizes: false }
+        WindowCommandDef { id: WindowCommandID.MoveToTopEdge, slug: "move-to-top-edge", name: "Move to Top Edge", group: WindowGroup.Moving, badge: "arrow.up.to.line", resizes: false }
+        WindowCommandDef { id: WindowCommandID.MoveToBottomEdge, slug: "move-to-bottom-edge", name: "Move to Bottom Edge", group: WindowGroup.Moving, badge: "arrow.down.to.line", resizes: false }
+        WindowCommandDef { id: WindowCommandID.NextDisplay, slug: "next-display", name: "Move to Next Display", group: WindowGroup.Moving, badge: "rectangle.on.rectangle.angled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.PreviousDisplay, slug: "previous-display", name: "Move to Previous Display", group: WindowGroup.Moving, badge: "rectangle.on.rectangle.angled", resizes: true }
+        WindowCommandDef { id: WindowCommandID.ToggleFullscreen, slug: "toggle-fullscreen", name: "Toggle Fullscreen", group: WindowGroup.Fullscreen, badge: "arrow.up.left.and.arrow.down.right.square", resizes: false }
+        WindowCommandDef { id: WindowCommandID.PreviousSpace, slug: "previous-space", name: "Switch to Previous Space", group: WindowGroup.Spaces, badge: "chevron.backward.2", resizes: false }
+        WindowCommandDef { id: WindowCommandID.NextSpace, slug: "next-space", name: "Switch to Next Space", group: WindowGroup.Spaces, badge: "chevron.forward.2", resizes: false }
+    ]
+}
+
+/// Pure window geometry calculator with configurable edge/tile gap.
+pub fn compute_window_frame(cmd: WindowCommandID, screen: WindowRect, cur: WindowRect, gap: i64) -> WindowRect {
+    let sx = screen.x + gap
+    let sy = screen.y + gap
+    let sw = if screen.w > gap * 2 { screen.w - gap * 2 } else { screen.w }
+    let sh = if screen.h > gap * 2 { screen.h - gap * 2 } else { screen.h }
+    let half_w = (sw - gap) / 2
+    let half_h = (sh - gap) / 2
+    let third_w = (sw - gap * 2) / 3
+    let nudge = 48
+
+    match cmd {
+        WindowCommandID.LeftHalf => WindowRect { x: sx, y: sy, w: half_w, h: sh }
+        WindowCommandID.RightHalf => WindowRect { x: sx + half_w + gap, y: sy, w: sw - half_w - gap, h: sh }
+        WindowCommandID.TopHalf => WindowRect { x: sx, y: sy, w: sw, h: half_h }
+        WindowCommandID.BottomHalf => WindowRect { x: sx, y: sy + half_h + gap, w: sw, h: sh - half_h - gap }
+        WindowCommandID.TopLeftQuarter => WindowRect { x: sx, y: sy, w: half_w, h: half_h }
+        WindowCommandID.TopRightQuarter => WindowRect { x: sx + half_w + gap, y: sy, w: sw - half_w - gap, h: half_h }
+        WindowCommandID.BottomLeftQuarter => WindowRect { x: sx, y: sy + half_h + gap, w: half_w, h: sh - half_h - gap }
+        WindowCommandID.BottomRightQuarter => WindowRect { x: sx + half_w + gap, y: sy + half_h + gap, w: sw - half_w - gap, h: sh - half_h - gap }
+        WindowCommandID.FirstThreeFourths => WindowRect { x: sx, y: sy, w: (sw * 3) / 4, h: sh }
+        WindowCommandID.LastThreeFourths => {
+            let w = (sw * 3) / 4
+            WindowRect { x: sx + (sw - w), y: sy, w: w, h: sh }
+        }
+        WindowCommandID.FirstThird => WindowRect { x: sx, y: sy, w: third_w, h: sh }
+        WindowCommandID.CenterThird => WindowRect { x: sx + third_w + gap, y: sy, w: third_w, h: sh }
+        WindowCommandID.LastThird => WindowRect { x: sx + (third_w + gap) * 2, y: sy, w: sw - (third_w + gap) * 2, h: sh }
+        WindowCommandID.FirstTwoThirds => WindowRect { x: sx, y: sy, w: third_w * 2 + gap, h: sh }
+        WindowCommandID.LastTwoThirds => {
+            let w = third_w * 2 + gap
+            WindowRect { x: sx + (sw - w), y: sy, w: w, h: sh }
+        }
+        WindowCommandID.Maximize => WindowRect { x: sx, y: sy, w: sw, h: sh }
+        WindowCommandID.AlmostMaximize => {
+            let w = (sw * 9) / 10
+            let h = (sh * 9) / 10
+            WindowRect { x: sx + (sw - w) / 2, y: sy + (sh - h) / 2, w: w, h: h }
+        }
+        WindowCommandID.ReasonableSize => {
+            let w = (sw * 3) / 4
+            let h = (sh * 4) / 5
+            WindowRect { x: sx + (sw - w) / 2, y: sy + (sh - h) / 2, w: w, h: h }
+        }
+        WindowCommandID.MaximizeHeight => WindowRect { x: cur.x, y: sy, w: cur.w, h: sh }
+        WindowCommandID.MaximizeWidth => WindowRect { x: sx, y: cur.y, w: sw, h: cur.h }
+        WindowCommandID.Center => WindowRect {
+            x: sx + (sw - cur.w) / 2
+            y: sy + (sh - cur.h) / 2
+            w: cur.w
+            h: cur.h
+        }
+        WindowCommandID.CenterHalf => {
+            let w = sw / 2
+            WindowRect { x: sx + (sw - w) / 2, y: sy, w: w, h: sh }
+        }
+        WindowCommandID.CenterTwoThirds => {
+            let w = (sw * 2) / 3
+            WindowRect { x: sx + (sw - w) / 2, y: sy, w: w, h: sh }
+        }
+        WindowCommandID.MakeLarger => {
+            let dw = sw / 10
+            let dh = sh / 10
+            let nw = if cur.w + dw > sw { sw } else { cur.w + dw }
+            let nh = if cur.h + dh > sh { sh } else { cur.h + dh }
+            let nx = cur.x - (nw - cur.w) / 2
+            let ny = cur.y - (nh - cur.h) / 2
+            clamp_rect(WindowRect { x: nx, y: ny, w: nw, h: nh }, sx, sy, sw, sh)
+        }
+        WindowCommandID.MakeSmaller => {
+            let dw = sw / 10
+            let dh = sh / 10
+            let nw = if cur.w - dw < 320 { 320 } else { cur.w - dw }
+            let nh = if cur.h - dh < 240 { 240 } else { cur.h - dh }
+            let nx = cur.x + (cur.w - nw) / 2
+            let ny = cur.y + (cur.h - nh) / 2
+            WindowRect { x: nx, y: ny, w: nw, h: nh }
+        }
+        WindowCommandID.MoveLeft => clamp_rect(WindowRect { x: cur.x - nudge, y: cur.y, w: cur.w, h: cur.h }, sx, sy, sw, sh)
+        WindowCommandID.MoveRight => clamp_rect(WindowRect { x: cur.x + nudge, y: cur.y, w: cur.w, h: cur.h }, sx, sy, sw, sh)
+        WindowCommandID.MoveUp => clamp_rect(WindowRect { x: cur.x, y: cur.y - nudge, w: cur.w, h: cur.h }, sx, sy, sw, sh)
+        WindowCommandID.MoveDown => clamp_rect(WindowRect { x: cur.x, y: cur.y + nudge, w: cur.w, h: cur.h }, sx, sy, sw, sh)
+        WindowCommandID.MoveToLeftEdge => WindowRect { x: sx, y: cur.y, w: cur.w, h: cur.h }
+        WindowCommandID.MoveToRightEdge => WindowRect { x: sx + sw - cur.w, y: cur.y, w: cur.w, h: cur.h }
+        WindowCommandID.MoveToTopEdge => WindowRect { x: cur.x, y: sy, w: cur.w, h: cur.h }
+        WindowCommandID.MoveToBottomEdge => WindowRect { x: cur.x, y: sy + sh - cur.h, w: cur.w, h: cur.h }
+        _ => cur
+    }
+}
+
+priv fn clamp_rect(r: WindowRect, sx: i64, sy: i64, sw: i64, sh: i64) -> WindowRect {
+    let x = if r.x < sx { sx } else if r.x + r.w > sx + sw { sx + sw - r.w } else { r.x }
+    let y = if r.y < sy { sy } else if r.y + r.h > sy + sh { sy + sh - r.h } else { r.y }
+    WindowRect { x: x, y: y, w: r.w, h: r.h }
+}
+
+/// An open macOS application window for the Window Switcher.
+@derive(Eq)
+pub struct OpenWindowInfo {
+    pub app_name: str
+    pub window_title: str
+    pub window_index: u64
+}
+
+/// One window slot inside a saved Window Layout or Room.
+@derive(std.Json, Eq)
+pub struct LayoutSlot {
+    pub app_name: str
+    pub command: WindowCommandID
+}
+
+/// Saved multi-app Window Layout.
+@derive(std.Json, Eq)
+pub struct WindowLayout {
+    pub id: u64
+    pub name: str
+    pub slots: Vec<LayoutSlot>
+}
+
+@derive(std.Json)
+pub struct WindowLayoutStore {
+    pub layouts: Vec<WindowLayout>
+    pub next_id: u64
+}
+
+pub fn WindowLayoutStore.new() -> WindowLayoutStore {
+    WindowLayoutStore { layouts: [], next_id: 1u64 }
+}
+
+pub fn WindowLayoutStore.seeded() -> WindowLayoutStore {
+    let store = WindowLayoutStore.new()
+    let _ = store.add("Coding Split", [
+        LayoutSlot { app_name: "Terminal", command: WindowCommandID.LeftHalf }
+        LayoutSlot { app_name: "Safari", command: WindowCommandID.RightHalf }
+    ])
+    let _ = store.add("Research Three-Column", [
+        LayoutSlot { app_name: "Safari", command: WindowCommandID.FirstTwoThirds }
+        LayoutSlot { app_name: "Notes", command: WindowCommandID.LastThird }
+    ])
+    store
+}
+
+pub fn WindowLayoutStore.add(mut store: WindowLayoutStore, name: str, move slots: Vec<LayoutSlot>) -> u64 {
+    let id = store.next_id
+    store.next_id += 1u64
+    store.layouts.push(WindowLayout {
+        id: id
+        name: name.clone()
+        slots: move slots
+    })
+    id
+}
+
+pub fn WindowLayoutStore.delete(mut store: WindowLayoutStore, id: u64) -> bool {
+    let kept: Vec<WindowLayout> = []
+    let removed = false
+    for l in store.layouts {
+        if l.id == id {
+            removed = true
+        } else {
+            kept.push(clone_layout(l))
+        }
+    }
+    store.layouts = move kept
+    removed
+}
+
+pub fn WindowLayoutStore.find_by_id(store: WindowLayoutStore, id: u64) -> Option<WindowLayout> {
+    for l in store.layouts {
+        if l.id == id {
+            return .Some(clone_layout(l))
+        }
+    }
+    .None
+}
+
+priv fn clone_layout(l: WindowLayout) -> WindowLayout {
+    let slots: Vec<LayoutSlot> = []
+    for s in l.slots {
+        slots.push(LayoutSlot { app_name: s.app_name.clone(), command: s.command })
+    }
+    WindowLayout { id: l.id, name: l.name.clone(), slots: move slots }
+}
+
+pub fn save_layouts(store: WindowLayoutStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_layouts(path: str) -> WindowLayoutStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return WindowLayoutStore.seeded()
+        std.Malformed { .. } => return WindowLayoutStore.seeded()
+    }
+    try {
+        std.json.decode<WindowLayoutStore>(text)?
+    } catch {
+        std.json.Bad { .. } => WindowLayoutStore.seeded()
+    }
+}
+
+/// Saved Workspace Room (apps to focus/arrange together, hiding others).
+@derive(std.Json, Eq)
+pub struct WindowRoom {
+    pub id: u64
+    pub name: str
+    pub slots: Vec<LayoutSlot>
+}
+
+@derive(std.Json)
+pub struct RoomStore {
+    pub rooms: Vec<WindowRoom>
+    pub active_room_id: Option<u64>
+    pub previous_room_id: Option<u64>
+    pub next_id: u64
+}
+
+pub fn RoomStore.new() -> RoomStore {
+    RoomStore {
+        rooms: []
+        active_room_id: .None
+        previous_room_id: .None
+        next_id: 1u64
+    }
+}
+
+pub fn RoomStore.seeded() -> RoomStore {
+    let store = RoomStore.new()
+    let _ = store.add("Deep Focus", [
+        LayoutSlot { app_name: "Terminal", command: WindowCommandID.Maximize }
+    ])
+    store
+}
+
+pub fn RoomStore.add(mut store: RoomStore, name: str, move slots: Vec<LayoutSlot>) -> u64 {
+    let id = store.next_id
+    store.next_id += 1u64
+    store.rooms.push(WindowRoom {
+        id: id
+        name: name.clone()
+        slots: move slots
+    })
+    id
+}
+
+pub fn RoomStore.delete(mut store: RoomStore, id: u64) -> bool {
+    let kept: Vec<WindowRoom> = []
+    let removed = false
+    for r in store.rooms {
+        if r.id == id {
+            removed = true
+        } else {
+            kept.push(clone_room(r))
+        }
+    }
+    store.rooms = move kept
+    if store.active_room_id == .Some(id) {
+        store.active_room_id = .None
+    }
+    removed
+}
+
+pub fn RoomStore.find_by_id(store: RoomStore, id: u64) -> Option<WindowRoom> {
+    for r in store.rooms {
+        if r.id == id {
+            return .Some(clone_room(r))
+        }
+    }
+    .None
+}
+
+pub fn RoomStore.enter(mut store: RoomStore, id: u64) -> Option<WindowRoom> {
+    for r in store.rooms {
+        if r.id == id {
+            if store.active_room_id != .Some(id) {
+                store.previous_room_id = store.active_room_id
+                store.active_room_id = .Some(id)
+            }
+            return .Some(clone_room(r))
+        }
+    }
+    .None
+}
+
+priv fn clone_room(r: WindowRoom) -> WindowRoom {
+    let slots: Vec<LayoutSlot> = []
+    for s in r.slots {
+        slots.push(LayoutSlot { app_name: s.app_name.clone(), command: s.command })
+    }
+    WindowRoom { id: r.id, name: r.name.clone(), slots: move slots }
+}
+
+pub fn save_rooms(store: RoomStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_rooms(path: str) -> RoomStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return RoomStore.seeded()
+        std.Malformed { .. } => return RoomStore.seeded()
+    }
+    try {
+        std.json.decode<RoomStore>(text)?
+    } catch {
+        std.json.Bad { .. } => RoomStore.seeded()
+    }
+}

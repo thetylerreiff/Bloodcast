@@ -1,0 +1,177 @@
+namespace core;
+
+/// Output presentation mode for a Custom Command.
+@derive(Copy, Eq, std.Json)
+pub enum CommandOutputMode {
+    FullOutput
+    Compact
+    Silent
+    Inline
+}
+
+pub fn output_mode_label(m: CommandOutputMode) -> str {
+    match m {
+        CommandOutputMode.FullOutput => "Full Output"
+        CommandOutputMode.Compact => "Compact Toast"
+        CommandOutputMode.Silent => "Silent"
+        CommandOutputMode.Inline => "Copy Output"
+    }
+}
+
+/// A user-defined shell script command.
+@derive(std.Json, Eq)
+pub struct CustomCommand {
+    pub id: u64
+    pub name: str
+    pub script: str
+    pub shell: str
+    pub mode: CommandOutputMode
+    pub argument_name: str
+    pub show_in_launcher: bool
+}
+
+/// Persistent library of Custom Commands.
+@derive(std.Json)
+pub struct CustomCommandStore {
+    pub commands: Vec<CustomCommand>
+    pub next_id: u64
+}
+
+pub fn CustomCommandStore.new() -> CustomCommandStore {
+    CustomCommandStore { commands: [], next_id: 1u64 }
+}
+
+pub fn CustomCommandStore.seeded() -> CustomCommandStore {
+    let store = CustomCommandStore.new()
+    let _ = store.add(
+        "Show Local IP Address",
+        "ipconfig getifaddr en0 || ipconfig getifaddr en1 || echo 'Offline'",
+        CommandOutputMode.Compact,
+        "",
+    )
+    let _ = store.add(
+        "Flush DNS Cache",
+        "dscacheutil -flushcache && echo 'DNS cache flushed'",
+        CommandOutputMode.Compact,
+        "",
+    )
+    let _ = store.add(
+        "System Uptime & Load",
+        "uptime && sw_vers",
+        CommandOutputMode.FullOutput,
+        "",
+    )
+    let _ = store.add(
+        "Port Lookup",
+        r"lsof -i :$1 -sTCP:LISTEN || echo 'No process listening on port '$1",
+        CommandOutputMode.FullOutput,
+        "Port",
+    )
+    store
+}
+
+pub fn CustomCommandStore.add(
+    mut store: CustomCommandStore,
+    name: str,
+    script: str,
+    mode: CommandOutputMode,
+    argument_name: str,
+) -> u64 {
+    let id = store.next_id
+    store.next_id += 1u64
+    store.commands.push(CustomCommand {
+        id: id
+        name: name.clone()
+        script: script.clone()
+        shell: "/bin/zsh"
+        mode: mode
+        argument_name: argument_name.clone()
+        show_in_launcher: true
+    })
+    id
+}
+
+pub fn CustomCommandStore.update(
+    mut store: CustomCommandStore,
+    id: u64,
+    name: str,
+    script: str,
+    mode: CommandOutputMode,
+    argument_name: str,
+) -> bool {
+    for i in 0u64..store.commands.len() {
+        if store.commands[i].id == id {
+            store.commands[i].name = name.clone()
+            store.commands[i].script = script.clone()
+            store.commands[i].mode = mode
+            store.commands[i].argument_name = argument_name.clone()
+            return true
+        }
+    }
+    false
+}
+
+pub fn CustomCommandStore.delete(mut store: CustomCommandStore, id: u64) -> bool {
+    let kept: Vec<CustomCommand> = []
+    let removed = false
+    for c in store.commands {
+        if c.id == id {
+            removed = true
+        } else {
+            kept.push(clone_custom_cmd(c))
+        }
+    }
+    store.commands = move kept
+    removed
+}
+
+pub fn CustomCommandStore.find_by_id(store: CustomCommandStore, id: u64) -> Option<CustomCommand> {
+    for c in store.commands {
+        if c.id == id {
+            return .Some(clone_custom_cmd(c))
+        }
+    }
+    .None
+}
+
+pub fn CustomCommandStore.search(store: CustomCommandStore, query: str) -> Vec<CustomCommand> {
+    let q = query.trim()
+    let out: Vec<CustomCommand> = []
+    for c in store.commands {
+        if q.is_empty() || fuzzy_match(q, c.name).is_some() || fuzzy_match(q, c.script).is_some() {
+            out.push(clone_custom_cmd(c))
+        }
+    }
+    out
+}
+
+pub fn save_custom_commands(store: CustomCommandStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_custom_commands(path: str) -> CustomCommandStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return CustomCommandStore.seeded()
+        std.Malformed { .. } => return CustomCommandStore.seeded()
+    }
+    try {
+        std.json.decode<CustomCommandStore>(text)?
+    } catch {
+        std.json.Bad { .. } => CustomCommandStore.seeded()
+    }
+}
+
+priv fn clone_custom_cmd(c: CustomCommand) -> CustomCommand {
+    CustomCommand {
+        id: c.id
+        name: c.name.clone()
+        script: c.script.clone()
+        shell: c.shell.clone()
+        mode: c.mode
+        argument_name: c.argument_name.clone()
+        show_in_launcher: c.show_in_launcher
+    }
+}

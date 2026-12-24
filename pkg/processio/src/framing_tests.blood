@@ -1,0 +1,44 @@
+namespace processio;
+
+@derive(std.Json, Eq)
+priv struct PingMsg {
+    pub kind: str
+    pub seq: u64
+}
+
+test "encode and decode multiple JSON frames back to back" {
+    let f1 = encode_json(PingMsg { kind: "hello", seq: 1u64 }, DEFAULT_MAX_FRAME)?
+    let f2 = encode_json(PingMsg { kind: "world", seq: 2u64 }, DEFAULT_MAX_FRAME)?
+
+    let stream = std.bytes.Bytes.new()
+    stream.push_bytes(f1.view_of())
+    stream.push_bytes(f2.view_of())
+    let raw = std.bytes.Bytes.into_vec(move stream)
+
+    let first = decode_json<PingMsg>(raw.view_of(), 0u64, DEFAULT_MAX_FRAME)?
+    assert first is .Some(_)
+    let .Some((m1, off1)) = move first else { fail FrameError.InvalidJson }
+    assert m1.kind == "hello"
+    assert m1.seq == 1u64
+
+    let second = decode_json<PingMsg>(raw.view_of(), off1, DEFAULT_MAX_FRAME)?
+    let .Some((m2, off2)) = move second else { fail FrameError.InvalidJson }
+    assert m2.kind == "world"
+    assert m2.seq == 2u64
+
+    let eof = decode_json<PingMsg>(raw.view_of(), off2, DEFAULT_MAX_FRAME)?
+    assert eof.is_none()
+}
+
+test "reject oversized and truncated frames" {
+    let oversized = try encode_bytes(std.bytes.of_str("abcdef").view_of(), 4u64)
+    assert oversized.is_err()
+
+    let partial: Vec<u8> = [10u8, 0u8, 0u8, 0u8, 1u8, 2u8]
+    let truncated = try decode_bytes(partial.view_of(), 0u64, DEFAULT_MAX_FRAME)
+    assert truncated.is_err()
+
+    let zero_hdr: Vec<u8> = [0u8, 0u8, 0u8, 0u8]
+    let zero = try decode_bytes(zero_hdr.view_of(), 0u64, DEFAULT_MAX_FRAME)
+    assert zero.is_err()
+}

@@ -1,0 +1,127 @@
+namespace calc;
+
+/// Number base for radix literals and conversions.
+@derive(Copy, Eq)
+pub enum Radix {
+    Binary
+    Octal
+    Decimal
+    Hex
+}
+
+pub fn radix_value(r: Radix) -> u8 {
+    match r {
+        Radix.Binary => 2u8
+        Radix.Octal => 8u8
+        Radix.Decimal => 10u8
+        Radix.Hex => 16u8
+    }
+}
+
+pub fn radix_name(r: Radix) -> str {
+    match r {
+        Radix.Binary => "Binary"
+        Radix.Octal => "Octal"
+        Radix.Decimal => "Decimal"
+        Radix.Hex => "Hex"
+    }
+}
+
+/// Measurement category for unit conversions.
+@derive(Copy, Eq)
+pub enum UnitCategory {
+    Length
+    Mass
+    Temperature
+    Data
+    Time
+    Speed
+}
+
+pub fn category_name(c: UnitCategory) -> str {
+    match c {
+        UnitCategory.Length => "Length"
+        UnitCategory.Mass => "Mass"
+        UnitCategory.Temperature => "Temperature"
+        UnitCategory.Data => "Data"
+        UnitCategory.Time => "Time"
+        UnitCategory.Speed => "Speed"
+    }
+}
+
+/// Supported physical and computing units.
+@derive(Copy, Eq)
+pub enum Unit {
+    Millimeter
+    Centimeter
+    Meter
+    Kilometer
+    Inch
+    Foot
+    Yard
+    Mile
+    Milligram
+    Gram
+    Kilogram
+    Ounce
+    Pound
+    Celsius
+    Fahrenheit
+    Kelvin
+    Byte
+    Kilobyte
+    Megabyte
+    Gigabyte
+    Terabyte
+    Kibibyte
+    Mebibyte
+    Gibibyte
+    Tebibyte
+    Millisecond
+    Second
+    Minute
+    Hour
+    Day
+    Week
+    MetersPerSecond
+    KilometersPerHour
+    MilesPerHour
+}
+
+/// Payload carried by a calculator card.
+pub enum Payload {
+    Number { value: f64, display: str, copy_text: str }
+    Measurement { value: f64, unit: Unit, display: str, copy_text: str }
+    Value { display: str, copy_text: str }
+    Error { message: str }
+}
+
+/// A finished answer ready for the launcher's inline calculator card.
+pub struct Answer {
+    pub expression: str
+    pub source_badge: str
+    pub target_badge: str
+    pub payload: Payload
+}
+
+pub fn result_display(r: Answer) -> str {
+    match r.payload {
+        Payload.Number { display, .. } => display.clone()
+        Payload.Measurement { display, .. } => display.clone()
+        Payload.Value { display, .. } => display.clone()
+        Payload.Error { message } => message.clone()
+    }
+}
+
+pub fn result_copy_text(r: Answer) -> str {
+    match r.payload {
+        Payload.Number { copy_text, .. } => copy_text.clone()
+        Payload.Measurement { copy_text, .. } => copy_text.clone()
+        Payload.Value { copy_text, .. } => copy_text.clone()
+        Payload.Error { message } => message.clone()
+    }
+}
+
+pub fn result_is_error(r: Answer) -> bool {
+    r.payload is Payload.Error { .. }
+}

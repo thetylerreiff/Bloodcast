@@ -1,0 +1,161 @@
+namespace core;
+
+/// A markdown scratchpad note.
+@derive(std.Json, Eq)
+pub struct NoteDocument {
+    pub id: u64
+    pub body: str
+    pub pinned: bool
+    pub updated_epoch_s: u64
+}
+
+/// Derive a clean single-line display title from the first non-empty line of markdown.
+pub fn derive_note_title(body: str) -> str {
+    let lines = body.lines()
+    for line in lines {
+        let t = line.trim()
+        if t.is_empty() {
+            continue
+        }
+        // Strip leading markdown heading markers `# `
+        let i: u64 = 0
+        while i < t.len() && (t.byte(i) == '#' || t.byte(i) == ' ') {
+            i += 1u64
+        }
+        if i < t.len() {
+            let tail: view str = t[i..t.len()]
+            return tail.trim()
+        }
+    }
+    "Untitled Note"
+}
+
+/// Count words in a note body.
+pub fn note_word_count(body: str) -> u64 {
+    let words: u64 = 0
+    let in_word = false
+    for i in 0u64..body.len() {
+        let b = body.byte(i)
+        let is_ws = b == ' ' || b == '\t' || b == '\n' || b == '\r'
+        if is_ws {
+            in_word = false
+        } else if !in_word {
+            words += 1u64
+            in_word = true
+        }
+    }
+    words
+}
+
+/// Persistent collection of scratchpad notes.
+@derive(std.Json)
+pub struct NotesStore {
+    pub notes: Vec<NoteDocument>
+    pub next_id: u64
+}
+
+pub fn NotesStore.new() -> NotesStore {
+    NotesStore { notes: [], next_id: 1u64 }
+}
+
+pub fn NotesStore.create(mut store: NotesStore, body: str, now_epoch_s: u64) -> u64 {
+    let id = store.next_id
+    store.next_id += 1u64
+    store.notes.push(NoteDocument {
+        id: id
+        body: body.clone()
+        pinned: false
+        updated_epoch_s: now_epoch_s
+    })
+    id
+}
+
+pub fn NotesStore.update(mut store: NotesStore, id: u64, body: str, now_epoch_s: u64) -> bool {
+    for i in 0u64..store.notes.len() {
+        if store.notes[i].id == id {
+            store.notes[i].body = body.clone()
+            store.notes[i].updated_epoch_s = now_epoch_s
+            return true
+        }
+    }
+    false
+}
+
+pub fn NotesStore.delete(mut store: NotesStore, id: u64) -> bool {
+    let kept: Vec<NoteDocument> = []
+    let removed = false
+    for n in store.notes {
+        if n.id == id {
+            removed = true
+        } else {
+            kept.push(NoteDocument {
+                id: n.id
+                body: n.body.clone()
+                pinned: n.pinned
+                updated_epoch_s: n.updated_epoch_s
+            })
+        }
+    }
+    store.notes = move kept
+    removed
+}
+
+pub fn NotesStore.toggle_pin(mut store: NotesStore, id: u64) -> bool {
+    for i in 0u64..store.notes.len() {
+        if store.notes[i].id == id {
+            let next = !store.notes[i].pinned
+            store.notes[i].pinned = next
+            return next
+        }
+    }
+    false
+}
+
+pub fn NotesStore.find_by_id(store: NotesStore, id: u64) -> Option<NoteDocument> {
+    for n in store.notes {
+        if n.id == id {
+            return .Some(NoteDocument {
+                id: n.id
+                body: n.body.clone()
+                pinned: n.pinned
+                updated_epoch_s: n.updated_epoch_s
+            })
+        }
+    }
+    .None
+}
+
+pub fn save_notes(store: NotesStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_notes(path: str) -> NotesStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return NotesStore.new()
+        std.Malformed { .. } => return NotesStore.new()
+    }
+    try {
+        std.json.decode<NotesStore>(text)?
+    } catch {
+        std.json.Bad { .. } => NotesStore.new()
+    }
+}
+
+pub fn NotesStore.search(store: NotesStore, query: str) -> Vec<NoteDocument> {
+    let q = query.trim()
+    let out: Vec<NoteDocument> = []
+    for n in store.notes {
+        if q.is_empty() || fuzzy_match(q, n.body).is_some() {
+            out.push(NoteDocument {
+                id: n.id
+                body: n.body.clone()
+                pinned: n.pinned
+                updated_epoch_s: n.updated_epoch_s
+            })
+        }
+    }
+    out
+}

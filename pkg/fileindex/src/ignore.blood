@@ -1,0 +1,131 @@
+namespace fileindex;
+
+/// Default ignore patterns for local file indexing.
+pub fn default_ignore_patterns() -> Vec<str> {
+    [
+        "node_modules", ".git", ".build", "build", "dist", "target", "DerivedData", "Pods",
+        ".next", ".venv", ".blood", "*.photoslibrary", "~/.Trash", "~/.cache", "~/.npm",
+        "~/Library/Application Support", "~/Library/Caches", "~/Library/Containers",
+        "~/Library/Developer", "~/Library/Group Containers", "~/Library/Mail",
+        "/Library/Caches", "/private/var/folders", "**/.claude/worktrees",
+        "**/.codex/worktrees", "**/.cursor/worktrees", "**/.gemini/worktrees",
+        "**/.windsurf/worktrees", "**/.local/share/opencode/worktree", "**/conductor/workspaces"
+    ]
+}
+
+/// Compiled gitignore-flavoured ignore list.
+pub struct IgnoreList {
+    literal_names: Vec<str>
+    name_globs: Vec<str>
+    path_globs: Vec<str>
+}
+
+priv fn lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn has_glob_meta(s: str) -> bool {
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b == '*' || b == '?' {
+            return true
+        }
+    }
+    false
+}
+
+/// Case-insensitive glob matcher supporting `*` (spans `/`) and `?`.
+pub fn glob_match(pattern: str, candidate: str) -> bool {
+    let p = lower_ascii(pattern)
+    let c = lower_ascii(candidate)
+    let pi: u64 = 0
+    let ci: u64 = 0
+    let star_p: Option<u64> = .None
+    let star_c: u64 = 0
+    while ci < c.len() {
+        if pi < p.len() && (p.byte(pi) == '?' || p.byte(pi) == c.byte(ci)) {
+            pi += 1u64
+            ci += 1u64
+        } else if pi < p.len() && p.byte(pi) == '*' {
+            star_p = .Some(pi)
+            star_c = ci
+            pi += 1u64
+        } else if star_p is .Some(sp) {
+            pi = sp + 1u64
+            star_c += 1u64
+            ci = star_c
+        } else {
+            return false
+        }
+    }
+    while pi < p.len() && p.byte(pi) == '*' {
+        pi += 1u64
+    }
+    pi == p.len()
+}
+
+pub fn IgnoreList.new(patterns: [str], home_dir: str) -> IgnoreList {
+    let literal_names: Vec<str> = []
+    let name_globs: Vec<str> = []
+    let path_globs: Vec<str> = []
+    for raw in patterns {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        if trimmed.starts_with("~/") {
+            let suffix: view str = trimmed[1u64..trimmed.len()]
+            let expanded = "${home_dir}${suffix}"
+            path_globs.push(lower_ascii(expanded))
+        } else if trimmed.contains("/") {
+            path_globs.push(lower_ascii(trimmed))
+        } else if has_glob_meta(trimmed) {
+            name_globs.push(lower_ascii(trimmed))
+        } else {
+            literal_names.push(lower_ascii(trimmed))
+        }
+    }
+    IgnoreList {
+        literal_names: move literal_names
+        name_globs: move name_globs
+        path_globs: move path_globs
+    }
+}
+
+pub fn IgnoreList.defaults(home_dir: str) -> IgnoreList {
+    let defs = default_ignore_patterns()
+    IgnoreList.new(defs.view_of(), home_dir)
+}
+
+/// Returns `true` if a file or directory with `name` and full `path` is excluded.
+pub fn IgnoreList.excludes(list: IgnoreList, name: str, path: str) -> bool {
+    let low_name = lower_ascii(name)
+    for lit in list.literal_names {
+        if lit == low_name {
+            return true
+        }
+    }
+    for g in list.name_globs {
+        if glob_match(g, low_name) {
+            return true
+        }
+    }
+    if !list.path_globs.is_empty() {
+        let low_path = lower_ascii(path)
+        for pg in list.path_globs {
+            if glob_match(pg, low_path) {
+                return true
+            }
+        }
+    }
+    false
+}

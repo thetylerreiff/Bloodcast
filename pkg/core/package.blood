@@ -1,0 +1,8 @@
+Package {
+    name: "core"
+    deps: [
+        Dep { name: "calc" }
+        Dep { name: "fileindex" }
+        Dep { name: "processio" }
+    ]
+}

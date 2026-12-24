@@ -1,0 +1,83 @@
+name: Release
+
+# Stable release triggered by a v* tag matching pkg/core/src/lib.blood, or manual dispatch.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.1.0; must already exist)"
+        required: true
+        type: string
+
+concurrency:
+  group: release-bloodcast
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  BLOOD_VERSION: "0.0.19"
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 35
+    environment:
+      name: stable
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Cache Blood toolchain & packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.blood
+            .blood/pkgs
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.lock') }}
+          restore-keys: |
+            blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}-
+
+      - name: Install Blood toolchain
+        run: scripts/install-blood.sh
+
+      - name: Verify check, lint, and tests before release
+        run: |
+          blood pkg fetch
+          blood load .
+          blood check
+          blood lint app/src pkg/calc/src pkg/fileindex/src pkg/processio/src pkg/core/src
+          blood test
+
+      - name: Configure Apple signing & notarization
+        run: scripts/ci-signing.sh
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+
+      - name: Build, notarize, and publish stable release
+        id: publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/release.sh stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ steps.publish.outputs.dmg_path }}
+            ${{ steps.publish.outputs.zip_path }}

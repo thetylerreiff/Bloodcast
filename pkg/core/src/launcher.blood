@@ -1,0 +1,907 @@
+namespace core;
+
+/// Explicit launcher entry categories (never inferred from ID).
+@derive(Copy, Eq)
+pub enum EntryKind {
+    Application
+    SystemSetting
+    Quicklink
+    Snippet
+    SystemAction
+    WindowLayout
+    WindowRoom
+    WindowCommand
+    CustomCommand
+    AppleShortcut
+    Command
+    File
+    Fallback
+}
+
+/// Saturated icon tile tints for built-in commands and actions.
+@derive(Copy, Eq)
+pub enum IconTint {
+    Gray
+    Graphite
+    Blue
+    Cyan
+    Mint
+    Green
+    Yellow
+    Orange
+    Red
+    Pink
+    Purple
+    Indigo
+    Brown
+}
+
+pub fn entry_kind_label(k: EntryKind) -> str {
+    match k {
+        EntryKind.Application => "Application"
+        EntryKind.SystemSetting => "System Setting"
+        EntryKind.Quicklink => "Quicklink"
+        EntryKind.Snippet => "Snippet"
+        EntryKind.SystemAction => "System Action"
+        EntryKind.WindowLayout => "Window Layout"
+        EntryKind.WindowRoom => "Room"
+        EntryKind.WindowCommand => "Window Management"
+        EntryKind.CustomCommand => "Custom Command"
+        EntryKind.AppleShortcut => "Apple Shortcut"
+        EntryKind.Command => "Command"
+        EntryKind.File => "File"
+        EntryKind.Fallback => "Fallback"
+    }
+}
+
+pub fn entry_kind_section_title(k: EntryKind) -> str {
+    match k {
+        EntryKind.Application => "Applications"
+        EntryKind.SystemSetting => "System Settings"
+        EntryKind.Quicklink => "Quicklinks"
+        EntryKind.Snippet => "Snippets"
+        EntryKind.SystemAction => "System Actions"
+        EntryKind.WindowLayout => "Window Layouts"
+        EntryKind.WindowRoom => "Rooms"
+        EntryKind.WindowCommand => "Window Management"
+        EntryKind.CustomCommand => "Custom Commands"
+        EntryKind.AppleShortcut => "Apple Shortcuts"
+        EntryKind.Command => "Commands"
+        EntryKind.File => "Files"
+        EntryKind.Fallback => "Fallbacks"
+    }
+}
+
+/// Built-in Bloodcast command identifiers.
+@derive(Copy, Eq)
+pub enum CommandID {
+    QuickAI
+    AiChat
+    FixGrammar
+    Rewrite
+    Translate
+    Summarize
+    CalculatorHistory
+    ClipboardHistory
+    SearchEmoji
+    SearchFiles
+    SearchMenuItems
+    SwitchWindows
+    OpenInBrowser
+    RunShellCommand
+    CreateCustomCommand
+    SearchCustomCommands
+    DefineWord
+    MySchedule
+    JoinNextMeeting
+    OpenInCalendar
+    ShowNotes
+    CreateNote
+    SearchNotes
+    CreateQuicklink
+    SearchQuicklinks
+    SearchSnippets
+    CreateSnippet
+    ExportBackup
+    ImportBackup
+    OpenSettings
+    About
+    Quit
+}
+
+pub fn command_id_str(id: CommandID) -> str {
+    match id {
+        CommandID.QuickAI => "command:ai-chat"
+        CommandID.AiChat => "command:ai-chat-window"
+        CommandID.FixGrammar => "command:fix-grammar"
+        CommandID.Rewrite => "command:rewrite"
+        CommandID.Translate => "command:translate"
+        CommandID.Summarize => "command:summarize"
+        CommandID.CalculatorHistory => "command:calculator-history"
+        CommandID.ClipboardHistory => "command:clipboard-history"
+        CommandID.SearchEmoji => "command:search-emoji"
+        CommandID.SearchFiles => "command:search-files"
+        CommandID.SearchMenuItems => "command:search-menu-items"
+        CommandID.SwitchWindows => "command:switch-windows"
+        CommandID.OpenInBrowser => "command:open-in-browser"
+        CommandID.RunShellCommand => "command:run-shell-command"
+        CommandID.CreateCustomCommand => "command:create-custom-command"
+        CommandID.SearchCustomCommands => "command:search-custom-commands"
+        CommandID.DefineWord => "command:define"
+        CommandID.MySchedule => "command:my-schedule"
+        CommandID.JoinNextMeeting => "command:join-next-meeting"
+        CommandID.OpenInCalendar => "command:open-in-calendar"
+        CommandID.ShowNotes => "command:show-notes"
+        CommandID.CreateNote => "command:create-note"
+        CommandID.SearchNotes => "command:search-notes"
+        CommandID.CreateQuicklink => "command:create-quicklink"
+        CommandID.SearchQuicklinks => "command:search-quicklinks"
+        CommandID.SearchSnippets => "command:search-snippets"
+        CommandID.CreateSnippet => "command:create-snippet"
+        CommandID.ExportBackup => "command:export-settings"
+        CommandID.ImportBackup => "command:import-settings"
+        CommandID.OpenSettings => "command:settings"
+        CommandID.About => "command:about"
+        CommandID.Quit => "command:quit"
+    }
+}
+
+/// One launchable row in Bloodcast's root launcher.
+pub struct AppEntry {
+    pub id: str
+    pub name: str
+    pub subtitle: str
+    pub target: str
+    pub badge: str
+    pub tint: IconTint
+    pub kind: EntryKind
+    pub command: Option<CommandID>
+    pub system_action: Option<SystemActionID>
+    pub window_command: Option<WindowCommandID>
+    pub item_id: Option<u64>
+    pub keywords: Vec<str>
+}
+
+/// Ranked launcher row produced for the current query.
+pub struct RankedEntry {
+    pub entry: AppEntry
+    pub score: i64
+    pub favorite_slot: Option<u8>
+    pub section: str
+    pub alias_chip: str
+}
+
+priv fn cmd_entry(
+    id: CommandID,
+    name: str,
+    subtitle: str,
+    badge: str,
+    tint: IconTint,
+    move keywords: Vec<str>,
+) -> AppEntry {
+    let cid = command_id_str(id)
+    AppEntry {
+        id: cid.clone()
+        name: name.clone()
+        subtitle: subtitle.clone()
+        target: "bloodcast://${cid}"
+        badge: badge.clone()
+        tint: tint
+        kind: EntryKind.Command
+        command: .Some(id)
+        system_action: .None
+        window_command: .None
+        item_id: .None
+        keywords: move keywords
+    }
+}
+
+/// Build Bloodcast's full built-in command catalog with native SF Symbols.
+pub fn builtin_commands() -> Vec<AppEntry> {
+    [
+        cmd_entry(CommandID.QuickAI, "Quick AI", "Ask AI directly in the command palette", "sparkles", IconTint.Purple, ["ai", "ask", "llm", "gpt", "claude", "ollama"])
+        cmd_entry(CommandID.AiChat, "AI Chat", "Open full multi-turn AI Chat window", "bubble.left.and.bubble.right.fill", IconTint.Purple, ["chat", "assistant", "ai", "conversation"])
+        cmd_entry(CommandID.FixGrammar, "Fix Spelling & Grammar", "Proofread clipboard text with AI", "wand.and.sparkles", IconTint.Indigo, ["grammar", "spell", "proofread", "ai"])
+        cmd_entry(CommandID.Rewrite, "Rewrite Clearly", "Rewrite clipboard text clearly with AI", "pencil.line", IconTint.Indigo, ["rewrite", "polish", "edit", "ai"])
+        cmd_entry(CommandID.Translate, "Translate to English", "Translate clipboard text to English", "globe", IconTint.Indigo, ["translate", "language", "ai"])
+        cmd_entry(CommandID.Summarize, "Summarize", "Summarize clipboard text into bullets", "text.alignleft", IconTint.Indigo, ["summarize", "tldr", "bullets", "ai"])
+        cmd_entry(CommandID.ClipboardHistory, "Clipboard History", "Search, pin, and paste recent clips", "list.clipboard.fill", IconTint.Indigo, ["paste", "copy", "clips", "pb", "history"])
+        cmd_entry(CommandID.SearchEmoji, "Search Emoji & Symbols", "Pick emojis and symbols with skin tones", "face.smiling.inverse", IconTint.Orange, ["emoji", "symbols", "glyphs", "icons"])
+        cmd_entry(CommandID.SearchFiles, "Search Files", "Find local files and folders fast", "doc.text.magnifyingglass", IconTint.Blue, ["find", "finder", "fs", "documents", "files"])
+        cmd_entry(CommandID.CalculatorHistory, "Calculator History", "Browse and reuse past calculations", "plus.forwardslash.minus", IconTint.Green, ["calc", "math", "history", "convert"])
+        cmd_entry(CommandID.SearchSnippets, "Search Snippets", "Expand reusable text templates", "curlybraces", IconTint.Brown, ["templates", "text", "expand", "macros", "snippets"])
+        cmd_entry(CommandID.CreateSnippet, "Create Snippet", "Save a new text expansion template", "plus.rectangle.on.rectangle.fill", IconTint.Brown, ["new snippet", "add snippet", "template"])
+        cmd_entry(CommandID.SearchQuicklinks, "Search Quicklinks", "Jump to saved URLs and paths", "link", IconTint.Blue, ["bookmarks", "urls", "links", "web", "quicklinks"])
+        cmd_entry(CommandID.CreateQuicklink, "Create Quicklink", "Add a shortcut URL or folder link", "link.badge.plus", IconTint.Blue, ["new quicklink", "bookmark", "url"])
+        cmd_entry(CommandID.ShowNotes, "Show Notes", "Open floating Markdown scratchpad notes", "text.page.fill", IconTint.Yellow, ["scratchpad", "markdown", "memo", "write", "notes"])
+        cmd_entry(CommandID.CreateNote, "Create Note", "Start a new Markdown scratchpad note", "note.text.badge.plus", IconTint.Yellow, ["new note", "memo", "scratchpad"])
+        cmd_entry(CommandID.SearchNotes, "Search Notes", "Search across saved Markdown notes", "text.magnifyingglass", IconTint.Yellow, ["find note", "notes", "markdown"])
+        cmd_entry(CommandID.SwitchWindows, "Switch Windows", "List and focus open macOS windows", "macwindow.on.rectangle", IconTint.Graphite, ["windows", "alt tab", "switch", "focus"])
+        cmd_entry(CommandID.SearchMenuItems, "Search Menu Bar Items", "Trigger any menu item of the frontmost app", "menubar.rectangle", IconTint.Graphite, ["menu", "menubar", "actions"])
+        cmd_entry(CommandID.MySchedule, "My Schedule", "View upcoming Calendar events and meetings", "calendar", IconTint.Red, ["calendar", "meetings", "schedule", "agenda"])
+        cmd_entry(CommandID.JoinNextMeeting, "Join Next Meeting", "Open the video link for your next meeting", "video.fill", IconTint.Red, ["zoom", "meet", "teams", "call", "meeting"])
+        cmd_entry(CommandID.OpenInCalendar, "Open in Calendar", "Open Apple Calendar app", "calendar.badge.clock", IconTint.Red, ["calendar", "apple calendar"])
+        cmd_entry(CommandID.DefineWord, "Define Word", "Look up definitions in macOS Dictionary", "book.closed.fill", IconTint.Brown, ["dictionary", "define", "meaning", "thesaurus"])
+        cmd_entry(CommandID.SearchCustomCommands, "Search Custom Commands", "Browse and run saved shell script commands", "terminal.fill", IconTint.Graphite, ["scripts", "shell", "terminal", "commands"])
+        cmd_entry(CommandID.CreateCustomCommand, "Create Custom Command", "Create a new shell script command", "terminal.fill", IconTint.Graphite, ["new script", "shell", "command"])
+        cmd_entry(CommandID.ExportBackup, "Export Backup", "Export Bloodcast settings and stores to JSON", "square.and.arrow.up.fill", IconTint.Cyan, ["backup", "export", "save"])
+        cmd_entry(CommandID.ImportBackup, "Import Backup", "Restore Bloodcast settings and stores from JSON", "square.and.arrow.down.fill", IconTint.Cyan, ["restore", "import", "backup"])
+        cmd_entry(CommandID.OpenSettings, "Bloodcast Settings", "Configure appearance, hotkeys, AI, and features", "gearshape.fill", IconTint.Gray, ["preferences", "config", "theme", "settings"])
+        cmd_entry(CommandID.About, "About Bloodcast", "Version, architecture, and keyboard shortcuts", "info.circle.fill", IconTint.Gray, ["about", "version", "help"])
+        cmd_entry(CommandID.Quit, "Quit Bloodcast", "Exit Bloodcast", "power", IconTint.Red, ["exit", "close", "quit"])
+    ]
+}
+
+/// Build launcher entries for all 32 System Actions.
+pub fn system_action_entries() -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    let catalog = system_action_catalog()
+    for a in catalog {
+        let tint = match a.id {
+            SystemActionID.LockScreen | SystemActionID.ToggleAppearance => IconTint.Graphite
+            SystemActionID.Sleep | SystemActionID.SleepDisplays => IconTint.Indigo
+            SystemActionID.Restart => IconTint.Orange
+            SystemActionID.ShowScreenSaver => IconTint.Cyan
+            SystemActionID.PlayPause | SystemActionID.NextTrack | SystemActionID.PreviousTrack => IconTint.Pink
+            SystemActionID.LogOut | SystemActionID.OpenTrash | SystemActionID.EjectAllDisks => IconTint.Gray
+            SystemActionID.ShowDesktop | SystemActionID.ToggleStageManager | SystemActionID.ToggleHiddenFiles
+            | SystemActionID.HideOtherApps | SystemActionID.UnhideAllApps | SystemActionID.ToggleBluetooth => IconTint.Blue
+            _ => IconTint.Red
+        }
+        out.push(AppEntry {
+            id: system_action_entry_id(a.slug)
+            name: a.name.clone()
+            subtitle: a.subtitle.clone()
+            target: "bloodcast://sys/${a.slug}"
+            badge: a.badge.clone()
+            tint: tint
+            kind: EntryKind.SystemAction
+            command: .None
+            system_action: .Some(a.id)
+            window_command: .None
+            item_id: .None
+            keywords: a.keywords.clone()
+        })
+    }
+    out
+}
+
+/// Build launcher entries for macOS System Settings panes.
+pub fn system_setting_entries() -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    let panes = system_settings_catalog()
+    for p in panes {
+        out.push(AppEntry {
+            id: p.id.clone()
+            name: p.name.clone()
+            subtitle: "System Settings"
+            target: p.url.clone()
+            badge: "gearshape.fill"
+            tint: IconTint.Gray
+            kind: EntryKind.SystemSetting
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .None
+            keywords: p.keywords.clone()
+        })
+    }
+    out
+}
+
+/// Build launcher entries for all 39 Window Management commands.
+pub fn window_command_entries() -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    let cmds = window_command_catalog()
+    for c in cmds {
+        let grp = window_group_label(c.group)
+        out.push(AppEntry {
+            id: "window-command:${c.slug}"
+            name: c.name.clone()
+            subtitle: grp
+            target: "bloodcast://window/${c.slug}"
+            badge: c.badge.clone()
+            tint: IconTint.Mint
+            kind: EntryKind.WindowCommand
+            command: .None
+            system_action: .None
+            window_command: .Some(c.id)
+            item_id: .None
+            keywords: ["window", "tile", "snap", "resize", "rectangle"]
+        })
+    }
+    out
+}
+
+/// Build launcher entries from saved Quicklinks.
+pub fn quicklink_entries(store: QuicklinkStore) -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    for q in store.items {
+        let kws: Vec<str> = if q.alias.is_empty() { ["quicklink"] } else { [q.alias.clone(), "quicklink"] }
+        out.push(AppEntry {
+            id: "quicklink:${q.id}"
+            name: q.name.clone()
+            subtitle: q.link.clone()
+            target: q.link.clone()
+            badge: "link"
+            tint: IconTint.Blue
+            kind: EntryKind.Quicklink
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .Some(q.id)
+            keywords: move kws
+        })
+    }
+    out
+}
+
+/// Build launcher entries from saved Custom Commands.
+pub fn custom_command_entries(store: CustomCommandStore) -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    for c in store.commands {
+        if !c.show_in_launcher {
+            continue
+        }
+        out.push(AppEntry {
+            id: "custom-command:${c.id}"
+            name: c.name.clone()
+            subtitle: output_mode_label(c.mode)
+            target: c.script.clone()
+            badge: "terminal.fill"
+            tint: IconTint.Graphite
+            kind: EntryKind.CustomCommand
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .Some(c.id)
+            keywords: ["script", "shell", "custom command"]
+        })
+    }
+    out
+}
+
+/// Build launcher entries from saved Window Layouts.
+pub fn window_layout_entries(store: WindowLayoutStore) -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    for l in store.layouts {
+        out.push(AppEntry {
+            id: "window-layout:${l.id}"
+            name: l.name.clone()
+            subtitle: "${l.slots.len()} window slot(s)"
+            target: "bloodcast://layout/${l.id}"
+            badge: "rectangle.3.group.fill"
+            tint: IconTint.Mint
+            kind: EntryKind.WindowLayout
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .Some(l.id)
+            keywords: ["layout", "windows", "arrange", "workspace"]
+        })
+    }
+    out
+}
+
+/// Build launcher entries from saved Workspace Rooms.
+pub fn window_room_entries(store: RoomStore) -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    for r in store.rooms {
+        out.push(AppEntry {
+            id: "window-room:${r.id}"
+            name: r.name.clone()
+            subtitle: "${r.slots.len()} app(s) in room"
+            target: "bloodcast://room/${r.id}"
+            badge: "square.stack.3d.up.fill"
+            tint: IconTint.Cyan
+            kind: EntryKind.WindowRoom
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .Some(r.id)
+            keywords: ["room", "workspace", "focus", "windows"]
+        })
+    }
+    out
+}
+
+/// Build launcher entries from discovered Apple Shortcuts names.
+pub fn apple_shortcut_entries(names: [str]) -> Vec<AppEntry> {
+    let out: Vec<AppEntry> = []
+    for name in names {
+        let trimmed = name.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        out.push(AppEntry {
+            id: "shortcut:${trimmed}"
+            name: trimmed.clone()
+            subtitle: "Apple Shortcut"
+            target: move trimmed
+            badge: "square.2.layers.3d.fill"
+            tint: IconTint.Pink
+            kind: EntryKind.AppleShortcut
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .None
+            keywords: ["shortcut", "apple shortcuts", "automation"]
+        })
+    }
+    out
+}
+
+/// Discover `.app` bundles from macOS application directories (including one subfolder deep).
+pub fn discover_apps(dirs: [str]) -> Vec<AppEntry> needs { std.sys.Fs } {
+    let apps: Vec<AppEntry> = []
+    let seen: Map<str, bool> = Map.new()
+    for dir in dirs {
+        scan_app_dir(dir, 1u64, mut seen, mut apps)
+    }
+    apps.sort_by { a, b => std.text.cmp(ascii_fold(a.name), ascii_fold(b.name)) }
+    apps
+}
+
+priv fn scan_app_dir(dir: str, depth: u64, mut seen: Map<str, bool>, mut apps: Vec<AppEntry>) needs { std.sys.Fs } {
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return
+    }
+    for e in entries {
+        if e.name.ends_with(".app") {
+            let base_len = e.name.len() - 4u64
+            let display_view: view str = e.name[0u64..base_len]
+            let display = display_view.to_owned()
+            let key = ascii_fold(display)
+            if seen.contains(key) {
+                continue
+            }
+            seen.insert(move key, true)
+            let full_path = std.path.join(dir, e.name)
+            let badge = make_app_badge(display)
+            apps.push(AppEntry {
+                id: "app:${full_path}"
+                name: move display
+                subtitle: dir.clone()
+                target: move full_path
+                badge: move badge
+                tint: IconTint.Blue
+                kind: EntryKind.Application
+                command: .None
+                system_action: .None
+                window_command: .None
+                item_id: .None
+                keywords: []
+            })
+        } else if depth > 0u64 && e.kind == std.sys.FileKind.Dir && !e.name.starts_with(".") {
+            let sub = std.path.join(dir, e.name)
+            scan_app_dir(sub, depth - 1u64, mut seen, mut apps)
+        }
+    }
+}
+
+priv fn make_app_badge(name: str) -> str {
+    let trimmed = name.trim()
+    if trimmed.is_empty() {
+        return "APP"
+    }
+    let out = std.bytes.Bytes.with_capacity(2u64)
+    let b0 = trimmed.byte(0u64)
+    out.push_byte(to_ascii_upper(b0))
+    // Prefer second word initial if present, otherwise second char
+    let second: Option<u8> = .None
+    for i in 1u64..trimmed.len() {
+        if trimmed.byte(i - 1u64) == ' ' && trimmed.byte(i) != ' ' {
+            second = .Some(to_ascii_upper(trimmed.byte(i)))
+            break
+        }
+    }
+    if second is .Some(ch) {
+        out.push_byte(ch)
+    } else if trimmed.len() >= 2u64 {
+        let b1 = trimmed.byte(1u64)
+        if (b1 >= 'a' && b1 <= 'z') || (b1 >= 'A' && b1 <= 'Z') || (b1 >= '0' && b1 <= '9') {
+            out.push_byte(to_ascii_upper(b1))
+        }
+    }
+    out.to_str() ?? "AP"
+}
+
+priv fn to_ascii_upper(b: u8) -> u8 {
+    if b >= 'a' && b <= 'z' { b - 32u8 } else { b }
+}
+
+priv fn clone_entry(e: AppEntry) -> AppEntry {
+    let kws: Vec<str> = []
+    for k in e.keywords {
+        kws.push(k.clone())
+    }
+    AppEntry {
+        id: e.id.clone()
+        name: e.name.clone()
+        subtitle: e.subtitle.clone()
+        target: e.target.clone()
+        badge: e.badge.clone()
+        tint: e.tint
+        kind: e.kind
+        command: e.command
+        system_action: e.system_action
+        window_command: e.window_command
+        item_id: e.item_id
+        keywords: move kws
+    }
+}
+
+priv fn slice_contains(xs: [str], needle: str) -> bool {
+    for x in xs {
+        if x == needle {
+            return true
+        }
+    }
+    false
+}
+
+priv fn find_favorite_slot(favorites: [str], id: str) -> Option<u8> {
+    for i in 0u64..favorites.len() {
+        if favorites[i] == id && i < 10u64 {
+            return .Some((i + 1u64).to_u8())
+        }
+    }
+    .None
+}
+
+priv fn category_matches_query(kind: EntryKind, folded_q: str) -> bool {
+    if folded_q.len() < 3u64 {
+        return false
+    }
+    let sec = ascii_fold(entry_kind_section_title(kind))
+    let lbl = ascii_fold(entry_kind_label(kind))
+    sec.starts_with(folded_q) || lbl.starts_with(folded_q)
+}
+
+/// Ranking feature flags for `rank_entries_full`.
+@derive(Copy, Eq)
+pub struct RankOptions {
+    pub show_suggestions: bool
+    pub ai_enabled: bool
+    pub file_search_enabled: bool
+}
+
+/// Simple launcher ranking entrypoint (backwards-compatible with core tests).
+pub fn rank_entries(
+    entries: [AppEntry],
+    query: str,
+    favorites: [str],
+    usage: Map<str, u64>,
+    home_dir: str,
+) -> Vec<RankedEntry> {
+    let empty_hidden: Vec<str> = []
+    let empty_aliases: Map<str, str> = Map.new()
+    rank_entries_full(
+        entries,
+        query,
+        favorites,
+        empty_hidden.view_of(),
+        empty_aliases,
+        usage,
+        home_dir,
+        RankOptions { show_suggestions: true, ai_enabled: true, file_search_enabled: true },
+    )
+}
+
+/// Full Bloodcast launcher ranking:
+/// - Respects hidden entries and user aliases (exact alias wins rule 1)
+/// - Supports empty-state sections: Favorites -> Suggestions -> Kind sections
+/// - Supports contextual "Open in Browser" for URLs/hosts
+/// - Supports Category Search (e.g. `window`, `system`, `shortcuts`)
+/// - Appends `Use "..." with...` Fallback rows (Quick AI, Search Files, Run Shell Command, Define Word)
+pub fn rank_entries_full(
+    entries: [AppEntry],
+    query: str,
+    favorites: [str],
+    hidden_ids: [str],
+    aliases: Map<str, str>,
+    usage: Map<str, u64>,
+    home_dir: str,
+    options: RankOptions,
+) -> Vec<RankedEntry> {
+    let trimmed = query.trim()
+    let folded_q = ascii_fold(trimmed)
+
+    if trimmed.is_empty() {
+        return build_empty_sections(entries, favorites, hidden_ids, aliases, usage, options.show_suggestions)
+    }
+
+    let out: Vec<RankedEntry> = []
+
+    // Dynamic contextual "Open in Browser" row when query is a web URL or bare host
+    if detect_destination(trimmed, home_dir) is .Some(QuicklinkDestination.Web { url }) {
+        let web_entry = AppEntry {
+            id: command_id_str(CommandID.OpenInBrowser)
+            name: "Open in Browser"
+            subtitle: url.clone()
+            target: move url
+            badge: "globe"
+            tint: IconTint.Blue
+            kind: EntryKind.Command
+            command: .Some(CommandID.OpenInBrowser)
+            system_action: .None
+            window_command: .None
+            item_id: .None
+            keywords: []
+        }
+        out.push(RankedEntry {
+            entry: move web_entry
+            score: 120_000
+            favorite_slot: .None
+            section: "Results"
+            alias_chip: ""
+        })
+    }
+
+    for i in 0u64..entries.len() {
+        let e = entries[i]
+        if slice_contains(hidden_ids, e.id) {
+            continue
+        }
+        let fav_slot = find_favorite_slot(favorites, e.id)
+        let uses: u64 = usage.lookup(e.id) ?? 0u64
+        let use_bonus = (uses.to_i64()) * 250
+        let alias = aliases.lookup(e.id) ?? ""
+        let folded_alias = ascii_fold(alias)
+
+        let best: Option<i64> = .None
+
+        // Rule 1: Exact user alias
+        if !folded_alias.is_empty() && folded_alias == folded_q {
+            best = .Some(115_000)
+        } else if !folded_alias.is_empty() && folded_alias.starts_with(folded_q) {
+            best = .Some(98_000)
+        }
+
+        // Boosted terms (`ai` -> Quick AI, `chat` -> AI Chat)
+        if e.command == .Some(CommandID.QuickAI) && folded_q == "ai" {
+            best = .Some(105_000)
+        } else if e.command == .Some(CommandID.AiChat) && folded_q == "chat" {
+            best = .Some(105_000)
+        }
+
+        // Title match
+        if fuzzy_match(trimmed, e.name) is .Some(m) {
+            let kind_tie: i64 = match e.kind {
+                EntryKind.Application => 400
+                EntryKind.Command | EntryKind.SystemAction | EntryKind.CustomCommand | EntryKind.WindowCommand => 300
+                EntryKind.Quicklink | EntryKind.Snippet | EntryKind.AppleShortcut => 200
+                _ => 100
+            }
+            let sc = m.score + kind_tie
+            best = match best {
+                .Some(prev) => if sc > prev { .Some(sc) } else { .Some(prev) }
+                .None => .Some(sc)
+            }
+        }
+
+        // Subtitle match
+        if !e.subtitle.is_empty() {
+            if fuzzy_match(trimmed, e.subtitle) is .Some(m) {
+                let sc = m.score - 4_000
+                best = match best {
+                    .Some(prev) => if sc > prev { .Some(sc) } else { .Some(prev) }
+                    .None => .Some(sc)
+                }
+            }
+        }
+
+        // Keyword match
+        for kw in e.keywords {
+            if fuzzy_match(trimmed, kw) is .Some(m) {
+                let discounted = m.score - 5_000
+                best = match best {
+                    .Some(prev) => if discounted > prev { .Some(discounted) } else { .Some(prev) }
+                    .None => .Some(discounted)
+                }
+            }
+        }
+
+        // Category search match (e.g. typing "window", "system", "shortcuts")
+        if best.is_none() && category_matches_query(e.kind, folded_q) {
+            best = .Some(10_000)
+        }
+
+        if best is .Some(sc) {
+            let sec = if sc == 10_000 { entry_kind_section_title(e.kind) } else { "Results" }
+            out.push(RankedEntry {
+                entry: clone_entry(e)
+                score: sc + use_bonus + (if fav_slot.is_some() { 1_500 } else { 0 })
+                favorite_slot: fav_slot
+                section: move sec
+                alias_chip: move alias
+            })
+        }
+    }
+
+    out.sort_by { a, b =>
+        if a.score > b.score {
+            Ordering.Less
+        } else if a.score < b.score {
+            Ordering.Greater
+        } else {
+            std.text.cmp(ascii_fold(a.entry.name), ascii_fold(b.entry.name))
+        }
+    }
+
+    // Cap ranked results before appending fallback actions
+    let capped: Vec<RankedEntry> = []
+    let limit = if out.len() > 30u64 { 30u64 } else { out.len() }
+    for idx in 0u64..limit {
+        capped.push(clone_ranked(out[idx]))
+    }
+
+    // Append `Use "<query>" with...` fallback commands
+    let fb_sec = "Use \"${trimmed}\" with..."
+    if options.ai_enabled {
+        capped.push(make_fallback(CommandID.QuickAI, "Ask Quick AI", trimmed, "sparkles", IconTint.Purple, fb_sec))
+    }
+    if options.file_search_enabled {
+        capped.push(make_fallback(CommandID.SearchFiles, "Search Files", trimmed, "doc.text.magnifyingglass", IconTint.Blue, fb_sec))
+    }
+    capped.push(make_fallback(CommandID.RunShellCommand, "Run Shell Command", trimmed, "terminal.fill", IconTint.Graphite, fb_sec))
+    capped.push(make_fallback(CommandID.DefineWord, "Define Word", trimmed, "book.closed.fill", IconTint.Brown, fb_sec))
+    capped
+}
+
+priv fn make_fallback(id: CommandID, name: str, query: str, badge: str, tint: IconTint, section: str) -> RankedEntry {
+    RankedEntry {
+        entry: AppEntry {
+            id: "fallback:${command_id_str(id)}"
+            name: name.clone()
+            subtitle: query.clone()
+            target: query.clone()
+            badge: badge.clone()
+            tint: tint
+            kind: EntryKind.Fallback
+            command: .Some(id)
+            system_action: .None
+            window_command: .None
+            item_id: .None
+            keywords: []
+        }
+        score: -1000
+        favorite_slot: .None
+        section: section.clone()
+        alias_chip: ""
+    }
+}
+
+priv fn build_empty_sections(
+    entries: [AppEntry],
+    favorites: [str],
+    hidden_ids: [str],
+    aliases: Map<str, str>,
+    usage: Map<str, u64>,
+    show_suggestions: bool,
+) -> Vec<RankedEntry> {
+    let out: Vec<RankedEntry> = []
+    let used_ids: Map<str, bool> = Map.new()
+
+    // 1. Favorites (in exact user order, carrying ⌘1..⌘9 slots)
+    for fi in 0u64..favorites.len() {
+        let fav_id = favorites[fi]
+        if slice_contains(hidden_ids, fav_id) {
+            continue
+        }
+        for i in 0u64..entries.len() {
+            if entries[i].id == fav_id && !used_ids.contains(fav_id) {
+                used_ids.insert(fav_id.clone(), true)
+                let slot: Option<u8> = if fi < 9u64 { .Some((fi + 1u64).to_u8()) } else { .None }
+                let alias = aliases.lookup(fav_id) ?? ""
+                out.push(RankedEntry {
+                    entry: clone_entry(entries[i])
+                    score: 100_000 - (fi.to_i64() * 100)
+                    favorite_slot: slot
+                    section: "Favorites"
+                    alias_chip: move alias
+                })
+                break
+            }
+        }
+    }
+
+    // 2. Suggestions (up to 5: most-used entries + default suggested built-ins)
+    if show_suggestions {
+        let sugg: Vec<RankedEntry> = []
+        for i in 0u64..entries.len() {
+            let e = entries[i]
+            if slice_contains(hidden_ids, e.id) || used_ids.contains(e.id) {
+                continue
+            }
+            if e.command == .Some(CommandID.QuickAI) || e.command == .Some(CommandID.AiChat) {
+                continue
+            }
+            let uses = usage.lookup(e.id) ?? 0u64
+            let default_prio: i64 = match e.command {
+                .Some(CommandID.ClipboardHistory) => 80
+                .Some(CommandID.SearchFiles) => 70
+                .Some(CommandID.MySchedule) => 60
+                .Some(CommandID.SearchEmoji) => 50
+                .Some(CommandID.SearchSnippets) => 45
+                .Some(CommandID.SearchQuicklinks) => 40
+                .Some(CommandID.ShowNotes) => 35
+                _ => 0
+            }
+            if uses > 0u64 || default_prio > 0 {
+                let alias = aliases.lookup(e.id) ?? ""
+                sugg.push(RankedEntry {
+                    entry: clone_entry(e)
+                    score: (uses.to_i64() * 500) + default_prio
+                    favorite_slot: .None
+                    section: "Suggestions"
+                    alias_chip: move alias
+                })
+            }
+        }
+        sugg.sort_by { a, b =>
+            if a.score > b.score { Ordering.Less } else if a.score < b.score { Ordering.Greater } else { std.text.cmp(a.entry.name, b.entry.name) }
+        }
+        let s_lim = if sugg.len() > 5u64 { 5u64 } else { sugg.len() }
+        for si in 0u64..s_lim {
+            used_ids.insert(sugg[si].entry.id.clone(), true)
+            out.push(clone_ranked(sugg[si]))
+        }
+    }
+
+    // 3. Kind sections in default display order
+    let kinds: Vec<EntryKind> = [
+        EntryKind.Application
+        EntryKind.Command
+        EntryKind.Quicklink
+        EntryKind.CustomCommand
+        EntryKind.AppleShortcut
+        EntryKind.WindowLayout
+        EntryKind.WindowRoom
+        EntryKind.SystemAction
+        EntryKind.WindowCommand
+        EntryKind.SystemSetting
+    ]
+    for k in kinds {
+        let sec_title = entry_kind_section_title(k)
+        let group: Vec<RankedEntry> = []
+        for i in 0u64..entries.len() {
+            let e = entries[i]
+            if e.kind != k || slice_contains(hidden_ids, e.id) || used_ids.contains(e.id) {
+                continue
+            }
+            let uses = usage.lookup(e.id) ?? 0u64
+            let alias = aliases.lookup(e.id) ?? ""
+            group.push(RankedEntry {
+                entry: clone_entry(e)
+                score: uses.to_i64() * 250
+                favorite_slot: .None
+                section: sec_title.clone()
+                alias_chip: move alias
+            })
+        }
+        group.sort_by { a, b =>
+            if a.score > b.score {
+                Ordering.Less
+            } else if a.score < b.score {
+                Ordering.Greater
+            } else {
+                std.text.cmp(ascii_fold(a.entry.name), ascii_fold(b.entry.name))
+            }
+        }
+        out.append_move(move group)
+    }
+    out
+}
+
+priv fn clone_ranked(r: RankedEntry) -> RankedEntry {
+    RankedEntry {
+        entry: clone_entry(r.entry)
+        score: r.score
+        favorite_slot: r.favorite_slot
+        section: r.section.clone()
+        alias_chip: r.alias_chip.clone()
+    }
+}

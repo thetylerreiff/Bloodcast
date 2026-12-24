@@ -1,0 +1,117 @@
+namespace calc;
+
+/// Format a floating-point number cleanly for display (with thousands separators).
+pub fn format_number(value: f64) -> str {
+    if std.f64.is_nan(value) || std.f64.is_infinite(value) {
+        return "Undefined"
+    }
+    let clean = if value == 0.0 { 0.0 } else { value }
+    let abs_v = if clean < 0.0 { 0.0 - clean } else { clean }
+    let raw = ""
+    if abs_v >= 1.0e15 || (abs_v > 0.0 && abs_v < 1.0e-6) {
+        std.text.push_f64_shortest(mut raw, clean)
+        return raw
+    }
+    let rounded = std.f64.round(clean)
+    let diff = if clean >= rounded { clean - rounded } else { rounded - clean }
+    if diff < 1.0e-9 && abs_v < 9.0e15 {
+        let iv = rounded.to_i64()
+        let s = ""
+        std.text.push_i64(mut s, iv)
+        return group_decimal_str(s)
+    }
+    std.text.push_f64_trimmed(mut raw, clean, 8u8)
+    group_decimal_str(raw)
+}
+
+/// Format a floating-point number for copying (no thousands separators).
+pub fn format_copy(value: f64) -> str {
+    if std.f64.is_nan(value) || std.f64.is_infinite(value) {
+        return "Undefined"
+    }
+    let clean = if value == 0.0 { 0.0 } else { value }
+    let abs_v = if clean < 0.0 { 0.0 - clean } else { clean }
+    let rounded = std.f64.round(clean)
+    let diff = if clean >= rounded { clean - rounded } else { rounded - clean }
+    if diff < 1.0e-9 && abs_v < 9.0e15 {
+        let s = ""
+        std.text.push_i64(mut s, rounded.to_i64())
+        return s
+    }
+    let raw = ""
+    std.text.push_f64_trimmed(mut raw, clean, 10u8)
+    raw
+}
+
+/// Insert comma separators into the integer part of a canonical decimal string.
+pub fn group_decimal_str(raw: str) -> str {
+    let neg = raw.starts_with("-")
+    let body_start = if neg { 1u64 } else { 0u64 }
+    let dot_idx = try {
+        raw.find(".")?
+    } catch {
+        NotFound => raw.len()
+    }
+    let int_len = dot_idx - body_start
+    if int_len <= 3u64 {
+        return raw.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(raw.len() + int_len / 3u64)
+    if neg {
+        out.push_byte('-')
+    }
+    let first_group = int_len % 3u64
+    let i = body_start
+    while i < dot_idx {
+        let pos = i - body_start
+        if pos > 0u64 && ((first_group == 0u64 && pos % 3u64 == 0u64) || (first_group > 0u64 && pos >= first_group && (pos - first_group) % 3u64 == 0u64)) {
+            out.push_byte(',')
+        }
+        out.push_byte(raw.byte(i))
+        i += 1u64
+    }
+    let j = dot_idx
+    while j < raw.len() {
+        out.push_byte(raw.byte(j))
+        j += 1u64
+    }
+    out.to_str() ?? raw.clone()
+}
+
+/// Format an unsigned integer in the requested radix with standard prefix.
+pub fn format_radix(value: u64, radix: Radix) -> str {
+    match radix {
+        Radix.Decimal => {
+            let s = ""
+            std.text.push_u64(mut s, value)
+            s
+        }
+        Radix.Hex => format_with_base(value, 16u64, "0x")
+        Radix.Binary => format_with_base(value, 2u64, "0b")
+        Radix.Octal => format_with_base(value, 8u64, "0o")
+    }
+}
+
+priv fn format_with_base(value: u64, base: u64, prefix: str) -> str {
+    let digits = "0123456789abcdef"
+    if value == 0u64 {
+        let out = prefix.clone()
+        out.push("0")
+        return out
+    }
+    let rev: Vec<u8> = []
+    let n = value
+    while n > 0u64 {
+        let d = n % base
+        rev.push(digits.byte(d))
+        n = n / base
+    }
+    let out = std.bytes.Bytes.with_capacity(prefix.len() + rev.len())
+    out.push_str(prefix)
+    let i = rev.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push_byte(rev[i])
+    }
+    out.to_str() ?? ""
+}

@@ -1,0 +1,260 @@
+namespace core;
+
+test "fuzzy matcher orders exact > prefix > word_start > substring > subsequence" {
+    let m_exact = fuzzy_match("notes", "Notes")
+    let m_prefix = fuzzy_match("note", "Notes")
+    let m_word = fuzzy_match("hist", "Clipboard History")
+    let m_sub = fuzzy_match("lip", "Clipboard")
+    let m_seq = fuzzy_match("cbh", "Clipboard History")
+    let m_miss = fuzzy_match("zzz", "Clipboard History")
+
+    let .Some(e) = m_exact else { assert false; return }
+    let .Some(p) = m_prefix else { assert false; return }
+    let .Some(w) = m_word else { assert false; return }
+    let .Some(s) = m_sub else { assert false; return }
+    let .Some(q) = m_seq else { assert false; return }
+    assert m_miss.is_none()
+
+    assert e.tier == MatchTier.Exact
+    assert p.tier == MatchTier.Prefix
+    assert w.tier == MatchTier.WordStart
+    assert s.tier == MatchTier.Substring
+    assert q.tier == MatchTier.Subsequence
+    assert e.score > p.score
+    assert p.score > w.score
+    assert w.score > s.score
+    assert s.score > q.score
+}
+
+test "palette state back stack push pop and selection clamping" {
+    let st = PaletteState.new()
+    st.set_query("clip")
+    st.selection = 2u64
+    st.push(PaletteMode.Clipboard)
+    assert st.mode == PaletteMode.Clipboard
+    assert st.query == ""
+    assert st.can_go_back()
+
+    st.move_selection(-1, 3u64)
+    assert st.selection == 2u64
+    st.move_selection(1, 3u64)
+    assert st.selection == 0u64
+
+    assert st.pop()
+    assert st.mode == PaletteMode.Launcher
+    assert st.query == "clip"
+    assert st.selection == 2u64
+    assert !st.can_go_back()
+
+    st.set_query("hello\nworld")
+    assert st.collapse_query_line_breaks()
+    assert st.query == "hello world"
+}
+
+test "clipboard store deduplicates pins classifies and persists via MemFs" {
+    provide { std.sys.MemFs } {
+        let store = ClipboardStore.new(3u64)
+        let id1 = store.record("https://blood-lang.org", "Safari", 100u64)
+        let _ = store.record("#ff5500", "Figma", 101u64)
+        let id3 = store.record("hello world", "Notes", 102u64)
+        assert store.items.len() == 3u64
+        assert store.items[0u64].id == id3
+        assert store.items[1u64].kind == ClipKind.Color
+        assert store.items[2u64].kind == ClipKind.Link
+
+        assert store.toggle_pin(id1)
+        // Adding a 4th item trims the oldest UNPINNED item (`id2`), keeping pinned `id1`
+        let _ = store.record("fourth clip", "Terminal", 103u64)
+        assert store.items.len() == 3u64
+        let links = store.search("", ClipFilter.Links)
+        assert links.len() == 1u64
+        assert links[0u64].id == id1
+        assert links[0u64].pinned
+
+        // Re-copying moves existing item to top without duplicating
+        let bumped = store.record("hello world", "Notes", 104u64)
+        assert bumped == id3
+        assert store.items[0u64].id == id3
+
+        save_clipboard(store, "/data/clipboard.json")?
+        let reloaded = load_clipboard("/data/clipboard.json")
+        assert reloaded.items.len() == 3u64
+        assert reloaded.items[0u64].content == "hello world"
+    }
+}
+
+test "snippet template engine expands placeholders and tracks cursor" {
+    let ctx = ExpansionContext {
+        clipboard_history: ["latest clip", "older clip"]
+        selection: "selected text"
+        date_iso: "2026-12-24"
+        time_hms: "09:30:00"
+        uuid_value: "11111111-2222-3333-4444-555555555555"
+    }
+    let args: Map<str, str> = Map.new()
+    args.insert("name", "Tyler")
+
+    let res = expand_template(
+        "Hi {argument:name} ({date}): {cursor}{clipboard} / {clipboard:1}",
+        ctx,
+        args,
+        false,
+    )
+    assert res.text == "Hi Tyler (2026-12-24): latest clip / older clip"
+    assert res.cursor_offset_from_end == .Some(24u64)
+    assert res.missing_arguments.is_empty()
+}
+
+test "quicklink destination detection and query percent encoding" {
+    assert detect_destination("github.com/thetylerreiff/Bloodcast", "/Users/alice")
+        == .Some(QuicklinkDestination.Web { url: "https://github.com/thetylerreiff/Bloodcast" })
+    assert detect_destination("~/Developer", "/Users/alice")
+        == .Some(QuicklinkDestination.Path { path: "/Users/alice/Developer" })
+    assert detect_destination("smb://nas.local/media", "/Users/alice")
+        == .Some(QuicklinkDestination.Network { url: "smb://nas.local/media" })
+
+    let ql = Quicklink {
+        id: 1u64
+        name: "GitHub Search"
+        link: "https://github.com/search?q={query}"
+        alias: "gh"
+    }
+    let resolved = resolve_quicklink(ql, "blood lang", "/Users/alice")
+    assert resolved == .Some(QuicklinkDestination.Web { url: "https://github.com/search?q=blood%20lang" })
+}
+
+test "notes title derivation and word count" {
+    let body = "\n# Launch Checklist\nBuild native Blood UI and ship fast."
+    assert derive_note_title(body) == "Launch Checklist"
+    assert note_word_count(body) == 10u64
+}
+
+test "launcher app discovery and ranking with MemFs and settings persistence" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Applications/Safari.app")?
+        std.sys.Fs.make_dir_all("/Applications/Terminal.app")?
+        std.sys.Fs.make_dir_all("/Applications/Readme.txt")?
+
+        let dirs: Vec<str> = ["/Applications"]
+        let apps = discover_apps(dirs.view_of())
+        assert apps.len() == 2u64
+        assert apps[0u64].name == "Safari"
+        assert apps[1u64].name == "Terminal"
+
+        let all = builtin_commands()
+        all.append_move(move apps)
+
+        let settings = Settings.defaults()
+        save_settings(settings, "/cfg/settings.json")?
+        let loaded = load_settings("/cfg/settings.json")
+        assert loaded.hotkey == "Option+Space"
+
+        let usage: Map<str, u64> = Map.new()
+        let ranked = rank_entries(all.view_of(), "term", loaded.favorites.view_of(), usage, "/Users/alice")
+        assert !ranked.is_empty()
+        assert ranked[0u64].entry.name == "Terminal"
+
+        let url_ranked = rank_entries(all.view_of(), "blood-lang.org", loaded.favorites.view_of(), usage, "/Users/alice")
+        assert !url_ranked.is_empty()
+        assert url_ranked[0u64].entry.command == .Some(CommandID.OpenInBrowser)
+    }
+}
+
+test "system actions catalog volume grid and window geometry math" {
+    let sys = system_action_catalog()
+    assert sys.len() >= 30u64
+    assert step_volume_5pct(37, true) == 40
+    assert step_volume_5pct(37, false) == 30
+    assert step_volume_5pct(0, false) == 0
+    assert step_volume_5pct(100, true) == 100
+
+    let win_cmds = window_command_catalog()
+    assert win_cmds.len() == 39u64
+    let screen = WindowRect { x: 0, y: 25, w: 1440, h: 875 }
+    let cur = WindowRect { x: 100, y: 100, w: 800, h: 600 }
+    let left = compute_window_frame(WindowCommandID.LeftHalf, screen, cur, 10)
+    assert left.x == 10
+    assert left.y == 35
+    assert left.w == 705
+    assert left.h == 855
+
+    let right = compute_window_frame(WindowCommandID.RightHalf, screen, cur, 10)
+    assert right.x == 725
+    assert right.w == 705
+}
+
+test "emoji catalog color preview parser meeting extractor and backup roundtrip" {
+    let emoji = EmojiStore.new()
+    let fire = emoji.search("rocket", EmojiCategory.All)
+    assert !fire.is_empty()
+    assert fire[0u64].glyph == "🚀"
+    assert apply_skin_tone(EmojiItem { glyph: "👍", name: "Thumbs Up", keywords: "", category: EmojiCategory.People, supports_skin_tone: true }, SkinTone.Medium) == "👍🏽"
+
+    let col = parse_color_query("#60a5fa")
+    let .Some(cp) = col else { assert false; return }
+    assert cp.hex_upper == "#60A5FA"
+    assert cp.rgb_css == "rgb(96, 165, 250)"
+
+    let rgb = parse_color_query("rgb(255, 0, 128)")
+    let .Some(cp2) = rgb else { assert false; return }
+    assert cp2.hex_upper == "#FF0080"
+
+    assert extract_meeting_url("Join at https://meet.google.com/abc-defg-hij now") == "https://meet.google.com/abc-defg-hij"
+
+    provide { std.sys.MemFs } {
+        let bundle = BackupBundle {
+            schema_version: 1u64
+            app_name: "Bloodcast"
+            settings: Settings.defaults()
+            snippets: SnippetsStore.new()
+            quicklinks: QuicklinkStore.new()
+            notes: NotesStore.new()
+            custom_commands: CustomCommandStore.seeded()
+            layouts: WindowLayoutStore.new()
+            rooms: RoomStore.new()
+            emoji: emoji
+            calc_history: CalcHistoryStore.new()
+        }
+        save_backup(bundle, "/backup/bloodcast.json")?
+        let restored = load_backup("/backup/bloodcast.json")?
+        assert restored.app_name == "Bloodcast"
+        assert restored.custom_commands.commands.len() == 4u64
+    }
+}
+
+test "hotkey parser uuid v4 formatter and usage layout room persistence" {
+    let hk1 = parse_hotkey("Option+Space")
+    assert hk1.opt && !hk1.cmd && !hk1.ctrl && !hk1.shift && hk1.key_code == 49u64
+    let hk2 = parse_hotkey("Control+Option+Space")
+    assert hk2.ctrl && hk2.opt && !hk2.cmd
+    let hk3 = parse_hotkey("Option+Command+Space")
+    assert hk3.opt && hk3.cmd
+
+    let u = format_uuid_v4(0x1234_5678_9abc_def0u64, 0xfedc_ba98_7654_3210u64)
+    assert u.len() == 36u64
+    assert u.byte(8u64) == '-' && u.byte(13u64) == '-' && u.byte(14u64) == '4'
+    assert u.byte(18u64) == '-' && u.byte(23u64) == '-'
+
+    provide { std.sys.MemFs } {
+        let usage: Map<str, u64> = Map.new()
+        usage.insert("app:/Applications/Safari.app", 7u64)
+        save_usage(usage, "/cfg/usage.json")?
+        let reloaded_usage = load_usage("/cfg/usage.json")
+        assert reloaded_usage.lookup("app:/Applications/Safari.app") == .Some(7u64)
+
+        let layouts = WindowLayoutStore.seeded()
+        let lid = layouts.add("Pair", [LayoutSlot { app_name: "Finder", command: WindowCommandID.LeftHalf }])
+        save_layouts(layouts, "/cfg/layouts.json")?
+        let loaded_layouts = load_layouts("/cfg/layouts.json")
+        assert loaded_layouts.find_by_id(lid).is_some()
+        assert loaded_layouts.delete(lid)
+        assert loaded_layouts.find_by_id(lid).is_none()
+
+        let rooms = RoomStore.seeded()
+        let rid = rooms.add("Writing", [LayoutSlot { app_name: "Notes", command: WindowCommandID.CenterHalf }])
+        save_rooms(rooms, "/cfg/rooms.json")?
+        let loaded_rooms = load_rooms("/cfg/rooms.json")
+        assert loaded_rooms.enter(rid).is_some()
+        assert loaded_rooms.active_room_id == .Some(rid)
+    }
+}

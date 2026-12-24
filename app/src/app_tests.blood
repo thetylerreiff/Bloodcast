@@ -1,0 +1,340 @@
+namespace app;
+
+test "launcher inline calculator color card fallbacks and Tab ring" {
+    let s = BloodcastApp.seeded("/Users/alice", "/Users/alice/.config/bloodcast")
+
+    // Inline calculator + copy records to calculator history and clipboard
+    let _ = update_state(mut s, Msg.QueryChanged { text: "20% of 150" })
+    let calc_ans = active_calc(s)
+    assert calc_ans.is_some()
+    let _ = update_state(mut s, Msg.CopyCalc)
+    assert s.calc_history.items.len() == 1u64
+    assert s.clipboard.items[0u64].content == "30"
+
+    // Inline Color Swatch Card
+    let _ = update_state(mut s, Msg.QueryChanged { text: "#60a5fa" })
+    let col = active_color(s)
+    assert col.is_some()
+
+    // Fallback rows appear on arbitrary search queries
+    let _ = update_state(mut s, Msg.QueryChanged { text: "blood language" })
+    let rows = launcher_rows(s)
+    assert !rows.is_empty()
+
+    // Tab ring: Launcher -> Quick AI -> Clipboard -> Launcher
+    let _ = update_state(mut s, Msg.TabPressed)
+    assert s.palette.mode == core.PaletteMode.QuickAI
+    assert s.quick_ai_prompt == "blood language"
+
+    let _ = update_state(mut s, Msg.TabPressed)
+    assert s.palette.mode == core.PaletteMode.Clipboard
+
+    let _ = update_state(mut s, Msg.TabPressed)
+    assert s.palette.mode == core.PaletteMode.Launcher
+}
+
+test "actions menu confirmation dialog CRUD editors and sibling windows" {
+    let s = BloodcastApp.seeded("/Users/alice", "/Users/alice/.config/bloodcast")
+
+    // Open Actions menu and toggle favorite
+    let _ = update_state(mut s, Msg.ToggleActionsMenu)
+    assert s.open_menu == OpenMenu.Actions
+    assert !active_menu_items(s).is_empty()
+    let _ = update_state(mut s, Msg.CloseMenu)
+    assert s.open_menu == OpenMenu.None
+
+    // Create a new Snippet via the native editor draft
+    let before_snips = s.snippets.snippets.len()
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.NewSnippet })
+    assert s.palette.mode == core.PaletteMode.SnippetEditor
+    let _ = update_state(mut s, Msg.SnippetDraftName { text: "Greeting" })
+    let _ = update_state(mut s, Msg.SnippetDraftKeyword { text: ";hi" })
+    let _ = update_state(mut s, Msg.SnippetDraftText { text: "Hello on " })
+    let _ = update_state(mut s, Msg.SnippetInsertToken { token: "{date}" })
+    let _ = update_state(mut s, Msg.SaveSnippetDraft)
+    assert s.snippets.snippets.len() == before_snips + 1u64
+
+    // Destructive system action prompts confirmation dialog before queuing OS action
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Restart" })
+    let rows = launcher_rows(s)
+    let found_restart = false
+    for i in 0u64..rows.len() {
+        if rows[i].entry.system_action == .Some(core.SystemActionID.Restart) {
+            let _ = update_state(mut s, Msg.ActivateRow { index: i })
+            found_restart = true
+            break
+        }
+    }
+    assert found_restart
+    assert s.confirm_dialog.is_some()
+    let _ = update_state(mut s, Msg.ConfirmCancel)
+    assert s.confirm_dialog.is_none()
+
+    // Open Settings, Notes, and AI Chat sibling windows
+    let _ = update_state(mut s, Msg.OpenSettingsWin { tab: SettingsTab.Ai })
+    let _ = update_state(mut s, Msg.OpenNotesWin)
+    let _ = update_state(mut s, Msg.OpenAiChatWin)
+    assert s.show_settings_window
+    assert s.show_notes_window
+    assert s.show_ai_window
+}
+
+test "selecting an app closes the palette immediately and hotkey restores it" {
+    let s = BloodcastApp.seeded("/Users/alice", "/Users/alice/.config/bloodcast")
+    s.installed_apps.push(core.AppEntry {
+        id: "app:/Applications/Safari.app"
+        name: "Safari"
+        subtitle: "/Applications"
+        target: "/Applications/Safari.app"
+        badge: "SA"
+        tint: core.IconTint.Blue
+        kind: core.EntryKind.Application
+        command: .None
+        system_action: .None
+        window_command: .None
+        item_id: .None
+        keywords: []
+    })
+    assert s.palette_visible
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Safari" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert !s.palette_visible
+    assert s.palette.query.is_empty()
+    assert s.palette.mode == core.PaletteMode.Launcher
+    assert !s.pending_actions.is_empty()
+
+    // Global Option+Space toggle brings the palette back cleanly and re-arms search focus
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    assert s.palette_visible
+    assert s.needs_focus_search
+
+    // Pressing Escape on root launcher (even with text typed) immediately closes/hides the palette
+    let _ = update_state(mut s, Msg.QueryChanged { text: "hel" })
+    let _ = update_state(mut s, Msg.BackOrClear)
+    assert !s.palette_visible
+    assert s.palette.query.is_empty()
+}
+
+test "search field auto-focuses on open and Escape closes even while search field is focused" {
+    provide { ui.WindowHost } {
+        let state = BloodcastApp.seeded("/Users/alice", "/Users/alice/.config/bloodcast")
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+
+        // First frame arms initial `focus_search` timer; second turn delivers `Msg.FocusSearch` -> `cmds.focus(search_field_id())`
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert !state.needs_focus_search
+    }
+}
+
+priv fn assert_selected_row_in_viewport(mut runner: ui.app.Runner<WinId, Msg>, s: BloodcastApp) needs { std.r#test.Asserts } {
+    let .Some(target) = active_scroll_target(s) else { assert false; return }
+    let .Some(ix) = runner.find_slot(WinId.Palette) else { assert false; return }
+    let .Some(slot) = runner.take_slot(ix) else { assert false; return }
+    let vr_opt = slot.session.scene.rect_of(target.scroll_id)
+    let rr_opt = slot.session.scene.rect_of(target.row_id)
+    runner.restore_slot(ix, move slot)
+    let .Some(vr) = vr_opt else { assert false; return }
+    let .Some(rr) = rr_opt else { assert false; return }
+    assert rr.y >= vr.y - 1.0
+    assert rr.y + rr.h <= vr.y + vr.h + 1.0
+}
+
+priv fn palette_scroll_offset(mut runner: ui.app.Runner<WinId, Msg>, s: BloodcastApp) -> f32 {
+    let .Some(target) = active_scroll_target(s) else { return 0.0 }
+    let .Some(ix) = runner.find_slot(WinId.Palette) else { return 0.0 }
+    let .Some(slot) = runner.take_slot(ix) else { return 0.0 }
+    let off = slot.session.scene.scroll_of(target.scroll_id)
+    runner.restore_slot(ix, move slot)
+    off
+}
+
+test "keypad navigation scrolls list to keep selected row visible on Launcher and Emoji screens" {
+    provide { ui.WindowHost } {
+        let state = BloodcastApp.seeded("/Users/alice", "/Users/alice/.config/bloodcast")
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+
+        // Initial layout frame
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert palette_scroll_offset(mut runner, state) == 0.0
+
+        // Step down 20 times (well past the ~7 visible rows in the 475pt palette)
+        for _ in 0u64..20u64 {
+            assert runner.send(mut state, WinId.Palette, Msg.MoveDown, on_message)
+            assert state.needs_scroll_sync
+            runner.wake_now()
+            assert runner.next(mut state, describe_shell, draw_window, on_message)
+            state.needs_scroll_sync = false
+            if sync_palette_scroll(mut runner, state) {
+                assert runner.next(mut state, describe_shell, draw_window, on_message)
+            }
+            assert_selected_row_in_viewport(mut runner, state)
+        }
+        assert palette_scroll_offset(mut runner, state) > 0.0
+
+        // Wrap from top -> bottom via MoveUp after resetting to row 0
+        state.palette.selection = 0u64
+        assert runner.send(mut state, WinId.Palette, Msg.MoveUp, on_message)
+        runner.wake_now()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        state.needs_scroll_sync = false
+        assert sync_palette_scroll(mut runner, state)
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert_selected_row_in_viewport(mut runner, state)
+        assert palette_scroll_offset(mut runner, state) > 0.0
+
+        // Wrap from last row -> row 0 via MoveDown resets scroll to top (0.0)
+        assert runner.send(mut state, WinId.Palette, Msg.MoveDown, on_message)
+        assert state.palette.selection == 0u64
+        runner.wake_now()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        state.needs_scroll_sync = false
+        assert sync_palette_scroll(mut runner, state)
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert palette_scroll_offset(mut runner, state) == 0.0
+
+        // Scroll down again then type a new query: scroll must reset cleanly back to 0.0
+        assert runner.send(mut state, WinId.Palette, Msg.MoveUp, on_message)
+        runner.wake_now()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        state.needs_scroll_sync = false
+        assert sync_palette_scroll(mut runner, state)
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert palette_scroll_offset(mut runner, state) > 0.0
+
+        assert runner.send(mut state, WinId.Palette, Msg.QueryChanged { text: "Clip" }, on_message)
+        runner.wake_now()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        state.needs_scroll_sync = false
+        assert sync_palette_scroll(mut runner, state)
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert palette_scroll_offset(mut runner, state) == 0.0
+
+        // Verify Emoji grid also scrolls down cleanly when stepping to deeper rows
+        assert runner.send(mut state, WinId.Palette, Msg.OpenMode { mode: core.PaletteMode.Emoji }, on_message)
+        runner.wake_now()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        state.palette.selection = 65u64
+        state.needs_scroll_sync = true
+        runner.invalidate(WinId.Palette)
+        runner.wake_now()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        state.needs_scroll_sync = false
+        assert sync_palette_scroll(mut runner, state)
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert palette_scroll_offset(mut runner, state) > 0.0
+        assert_selected_row_in_viewport(mut runner, state)
+    }
+}
+
+test "daily-driver polish: blur auto-hide, hotkey presets, auto-paste, aliases, layouts and rooms" {
+    let s = BloodcastApp.seeded("/Users/alice", "/Users/alice/.config/bloodcast")
+
+    // Auto-hide on focus loss only fires after the palette gained focus
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    assert s.palette_visible
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    assert s.palette_was_focused
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    assert !s.palette_visible
+
+    // Reopen and disable hide_on_blur -> blur keeps panel open
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    assert s.palette_visible
+    let _ = update_state(mut s, Msg.ToggleHideOnBlur)
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    assert s.palette_visible
+
+    // Hotkey customization persists via SaveSettings
+    let _ = update_state(mut s, Msg.SetHotkey { hotkey: "Control+Option+Space" })
+    assert s.settings.hotkey == "Control+Option+Space"
+
+    // Aliases editor adds and removes aliases
+    let _ = update_state(mut s, Msg.AliasDraftId { text: "command:clipboard-history" })
+    let _ = update_state(mut s, Msg.AliasDraftText { text: "cb" })
+    let _ = update_state(mut s, Msg.SaveAliasDraft)
+    assert s.settings.aliases.lookup("command:clipboard-history") == .Some("cb")
+    let _ = update_state(mut s, Msg.RemoveAlias { id: "command:clipboard-history" })
+    assert s.settings.aliases.lookup("command:clipboard-history").is_none()
+
+    // Window layouts & rooms appear in launcher and can be created/deleted
+    let before_l = s.layouts.layouts.len()
+    let _ = update_state(mut s, Msg.LayoutDraftName { text: "Dev Duo" })
+    let _ = update_state(mut s, Msg.LayoutDraftApp1 { text: "Ghostty" })
+    let _ = update_state(mut s, Msg.LayoutDraftApp2 { text: "Helium" })
+    let _ = update_state(mut s, Msg.AddSplitLayout)
+    assert s.layouts.layouts.len() == before_l + 1u64
+
+    let before_r = s.rooms.rooms.len()
+    let _ = update_state(mut s, Msg.LayoutDraftName { text: "Focus" })
+    let _ = update_state(mut s, Msg.AddFocusRoom)
+    assert s.rooms.rooms.len() == before_r + 1u64
+
+    // Clipboard activation respects auto_paste setting
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Clipboard })
+    let _ = update_state(mut s, Msg.Activate)
+    assert !s.palette_visible
+    assert !s.pending_actions.is_empty()
+    assert s.pending_actions[0u64] is OsAction.CopyAndPaste { text: _ }
+}
+
+test "headless GPU runner renders palette screens overlays and all sibling windows cleanly" {
+    provide { ui.WindowHost } {
+        let state = BloodcastApp.seeded("/Users/alice", "/Users/alice/.config/bloodcast")
+        state.files.add("/Users/alice/Documents/roadmap.md", "roadmap.md", false, 2i8)
+        state.show_settings_window = true
+        state.show_notes_window = true
+        state.show_ai_window = true
+
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+
+        let modes: Vec<core.PaletteMode> = [
+            core.PaletteMode.Launcher
+            core.PaletteMode.Clipboard
+            core.PaletteMode.CalculatorHistory
+            core.PaletteMode.Emoji
+            core.PaletteMode.FileSearch
+            core.PaletteMode.Snippets
+            core.PaletteMode.SnippetEditor
+            core.PaletteMode.Quicklinks
+            core.PaletteMode.QuicklinkEditor
+            core.PaletteMode.Notes
+            core.PaletteMode.NoteEditor
+            core.PaletteMode.Schedule
+            core.PaletteMode.Dictionary
+            core.PaletteMode.CustomCommands
+            core.PaletteMode.CustomCommandEditor
+            core.PaletteMode.QuickAI
+            core.PaletteMode.WindowSwitcher
+            core.PaletteMode.MenuSearch
+            core.PaletteMode.Uninstall
+            core.PaletteMode.CommandOutput
+            core.PaletteMode.About
+        ]
+        for m in modes {
+            state.palette.mode = m
+            let alive = runner.next(mut state, describe_shell, draw_window, on_message)
+            assert alive
+            assert runner.open_count() == 4u64
+            assert runner.open_error_count() == 0u64
+        }
+
+        // Verify Actions Menu & Confirmation Dialog overlays render without error
+        state.palette.mode = core.PaletteMode.Launcher
+        state.open_menu = OpenMenu.Actions
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        state.open_menu = OpenMenu.None
+        state.confirm_dialog = .Some(ConfirmDialog {
+            title: "Empty Trash?"
+            message: "Items will be permanently deleted."
+            confirm_label: "Empty Trash"
+            kind: ConfirmTarget.SystemAction { id: core.SystemActionID.EmptyTrash }
+        })
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+    }
+}

@@ -1,0 +1,19 @@
+# Blood compiler store and build artifacts
+.blood/
+build/
+target/
+*.o
+*.dylib
+*.so
+*.a
+/bloodcast
+
+# macOS
+.DS_Store
+._*
+
+# Editors
+.vscode/.ropeproject
+*.swp
+*.swo
+.cache/

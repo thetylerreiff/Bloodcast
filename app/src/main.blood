@@ -1,0 +1,618 @@
+namespace app;
+
+/// Describe all active Bloodcast windows, timers, and lifecycle hooks to `ui.app.Runner`.
+pub fn describe_shell(s: BloodcastApp, mut sh: ui.app.Shell<WinId, Msg>) {
+    let theme = if is_dark_theme(s.settings.appearance) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+
+    // 1. Floating Borderless Command Palette Panel (750x475)
+    let pal_h: f32 = if s.settings.compact_mode && s.palette.mode == core.PaletteMode.Launcher && s.palette.query.is_empty() {
+        112.0
+    } else {
+        475.0
+    }
+    let pal_spec = ui.app.WindowSpec {
+        kind: ui.app.WindowKind.FloatingPanel {
+            size: ui.app.Size.new(750.0, pal_h)
+            origin: .None
+            min: .Some(ui.app.Size.new(600.0, 112.0))
+            focus: ui.PanelFocus.Activating
+            ignores_mouse: false
+            close: ui.app.ClosePolicy.Hide
+            visible: s.palette_visible
+        }
+        theme: theme
+        motion: ui.MotionPref.Full
+        screen_share_private: false
+        capacity: 4096u64
+    }
+    sh.window_with(WinId.Palette, "Bloodcast", pal_spec)
+    sh.on_close(Msg.HidePalette)
+    sh.on_change { info => Msg.PaletteWindowChanged { focused: info.focused } }
+
+    // 2. Optional dedicated Settings window (900x640)
+    if s.show_settings_window {
+        let set_spec = ui.app.WindowSpec {
+            kind: ui.app.WindowKind.Standard {
+                initial_size: ui.app.Size.new(900.0, 640.0)
+                min: .Some(ui.app.Size.new(680.0, 480.0))
+            }
+            theme: theme
+            capacity: 512u64
+        }
+        sh.window_with(WinId.Settings, "Bloodcast Settings", set_spec)
+        sh.on_close(Msg.CloseSettingsWin)
+    }
+
+    // 3. Optional floating sibling Notes window (560x440)
+    if s.show_notes_window {
+        let notes_spec = ui.app.WindowSpec {
+            kind: ui.app.WindowKind.Standard {
+                initial_size: ui.app.Size.new(560.0, 440.0)
+                min: .Some(ui.app.Size.new(400.0, 260.0))
+            }
+            theme: theme
+            capacity: 256u64
+        }
+        sh.window_with(WinId.Notes, "Bloodcast Notes", notes_spec)
+        sh.on_close(Msg.CloseNotesWin)
+    }
+
+    // 4. Optional dedicated AI Chat window (880x600)
+    if s.show_ai_window {
+        let ai_spec = ui.app.WindowSpec {
+            kind: ui.app.WindowKind.Standard {
+                initial_size: ui.app.Size.new(880.0, 600.0)
+                min: .Some(ui.app.Size.new(640.0, 420.0))
+            }
+            theme: theme
+            capacity: 512u64
+        }
+        sh.window_with(WinId.AiChat, "Bloodcast AI Chat", ai_spec)
+        sh.on_close(Msg.CloseAiChatWin)
+    }
+
+    sh.on_quit(Msg.Quit)
+    sh.every("clip_poll", std.time.millis(1200), Msg.PollClipboardTick)
+    sh.every("file_reindex", std.time.millis(45_000), Msg.ReindexFilesNow)
+    if s.palette_visible && s.needs_focus_search && !core.palette_mode_hides_search(s.palette.mode) {
+        sh.at("focus_search", 1u64, Msg.FocusSearch)
+    }
+}
+
+pub fn on_message(mut s: BloodcastApp, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let should_quit = update_state(mut s, move msg)
+    if s.needs_focus_search && s.palette_visible && !core.palette_mode_hides_search(s.palette.mode) {
+        s.needs_focus_search = false
+        cmds.focus(search_field_id())
+    }
+    if should_quit {
+        cmds.quit()
+    }
+}
+
+priv fn bootstrap_app() -> BloodcastApp needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = std.sys.Env.var("HOME") ?? "/Users/user"
+    let cfg_dir = std.path.join(home, ".config/bloodcast")
+    let app_state = BloodcastApp.seeded(home, cfg_dir)
+
+    // Load persisted stores if present
+    let settings_path = std.path.join(cfg_dir, "settings.json")
+    if (std.sys.Fs.exists(settings_path) ?? false) {
+        app_state.settings = core.load_settings(settings_path)
+    }
+    let usage_path = std.path.join(cfg_dir, "usage.json")
+    if (std.sys.Fs.exists(usage_path) ?? false) {
+        app_state.usage = core.load_usage(usage_path)
+    }
+    let clip_path = std.path.join(cfg_dir, "clipboard.json")
+    if (std.sys.Fs.exists(clip_path) ?? false) {
+        app_state.clipboard = core.load_clipboard(clip_path)
+    }
+    let snip_path = std.path.join(cfg_dir, "snippets.json")
+    if (std.sys.Fs.exists(snip_path) ?? false) {
+        app_state.snippets = core.load_snippets(snip_path)
+    }
+    let ql_path = std.path.join(cfg_dir, "quicklinks.json")
+    if (std.sys.Fs.exists(ql_path) ?? false) {
+        app_state.quicklinks = core.load_quicklinks(ql_path)
+    }
+    let notes_path = std.path.join(cfg_dir, "notes.json")
+    if (std.sys.Fs.exists(notes_path) ?? false) {
+        app_state.notes = core.load_notes(notes_path)
+    }
+    let cc_path = std.path.join(cfg_dir, "custom_commands.json")
+    if (std.sys.Fs.exists(cc_path) ?? false) {
+        app_state.custom_commands = core.load_custom_commands(cc_path)
+    }
+    let layouts_path = std.path.join(cfg_dir, "layouts.json")
+    if (std.sys.Fs.exists(layouts_path) ?? false) {
+        app_state.layouts = core.load_layouts(layouts_path)
+    }
+    let rooms_path = std.path.join(cfg_dir, "rooms.json")
+    if (std.sys.Fs.exists(rooms_path) ?? false) {
+        app_state.rooms = core.load_rooms(rooms_path)
+    }
+    let emoji_path = std.path.join(cfg_dir, "emoji.json")
+    if (std.sys.Fs.exists(emoji_path) ?? false) {
+        app_state.emoji = core.load_emoji_store(emoji_path)
+    }
+    let ch_path = std.path.join(cfg_dir, "calc_history.json")
+    if (std.sys.Fs.exists(ch_path) ?? false) {
+        app_state.calc_history = core.load_calc_history(ch_path)
+    }
+    let ai_path = std.path.join(cfg_dir, "ai_chats.json")
+    if (std.sys.Fs.exists(ai_path) ?? false) {
+        app_state.ai_chats = core.load_ai_chats(ai_path)
+    }
+
+    // Seed live wall-clock date/time & UUID for snippet previews
+    let (d_iso, t_hms) = current_date_and_time()
+    app_state.live_date_iso = move d_iso
+    app_state.live_time_hms = move t_hms
+    app_state.live_uuid = generate_macos_uuid()
+
+    // Seed API key from environment if available (never saved to portable backup)
+    let env_key = match app_state.settings.ai_config.provider {
+        core.AiProviderKind.Anthropic => std.sys.Env.var("ANTHROPIC_API_KEY") ?? ""
+        core.AiProviderKind.OpenRouter => std.sys.Env.var("OPENROUTER_API_KEY") ?? ""
+        _ => std.sys.Env.var("OPENAI_API_KEY") ?? ""
+    }
+    app_state.ai_api_key = move env_key
+
+    // Discover installed macOS apps (including Cryptexes Safari & Utilities)
+    let app_dirs: Vec<str> = [
+        "/Applications"
+        "/System/Applications"
+        "/System/Applications/Utilities"
+        "/System/Volumes/Preboot/Cryptexes/App/System/Applications"
+        std.path.join(home, "Applications")
+    ]
+    app_state.installed_apps = core.discover_apps(app_dirs.view_of())
+
+    // Discover user Apple Shortcuts
+    app_state.apple_shortcuts = discover_macos_shortcuts()
+
+    // Seed fast in-memory file index from Desktop, Documents & Downloads (depth 2)
+    let ignore = fileindex.IgnoreList.defaults(home)
+    fileindex.crawl_dir(mut app_state.files, std.path.join(home, "Desktop"), ignore, 2u64)
+    fileindex.crawl_dir(mut app_state.files, std.path.join(home, "Documents"), ignore, 2u64)
+    fileindex.crawl_dir(mut app_state.files, std.path.join(home, "Downloads"), ignore, 1u64)
+
+    // Snapshot initial pasteboard so first poll doesn't duplicate
+    if read_macos_pasteboard() is .Some(pb) {
+        app_state.last_pasteboard = move pb
+    }
+
+    app_state
+}
+
+priv fn resolve_api_key(s: BloodcastApp) -> str needs { std.sys.Env } {
+    if !s.ai_api_key.trim().is_empty() {
+        return s.ai_api_key.clone()
+    }
+    match s.settings.ai_config.provider {
+        core.AiProviderKind.Anthropic => std.sys.Env.var("ANTHROPIC_API_KEY") ?? ""
+        core.AiProviderKind.OpenRouter => std.sys.Env.var("OPENROUTER_API_KEY") ?? ""
+        _ => std.sys.Env.var("OPENAI_API_KEY") ?? ""
+    }
+}
+
+priv fn drain_os_actions(mut s: BloodcastApp) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if s.pending_actions.is_empty() {
+        return
+    }
+    let actions = std.mem.take(mut s.pending_actions)
+    for act in actions {
+        match act {
+            OsAction.OpenTarget { target } => {
+                if !open_macos_target(target) {
+                    s.palette.status_message = "Could not open ${target}"
+                }
+            }
+            OsAction.RevealInFinder { path } => {
+                let _ = reveal_macos_file(path)
+                s.palette.status_message = "Revealed in Finder"
+            }
+            OsAction.MoveToTrash { paths } => {
+                let moved: u64 = 0
+                for p in paths {
+                    if move_macos_to_trash(p) {
+                        moved += 1u64
+                    }
+                }
+                s.palette.status_message = "Moved ${moved} item(s) to Trash"
+            }
+            OsAction.CopyToPasteboard { text } => {
+                if copy_macos_pasteboard(text) {
+                    s.last_pasteboard = text.clone()
+                } else {
+                    s.palette.status_message = "Could not access macOS pasteboard"
+                }
+            }
+            OsAction.CopyAndPaste { text } => {
+                if copy_and_paste_macos(text) {
+                    s.last_pasteboard = text.clone()
+                } else if copy_macos_pasteboard(text) {
+                    s.last_pasteboard = text.clone()
+                } else {
+                    s.palette.status_message = "Could not access macOS pasteboard"
+                }
+            }
+            OsAction.ExpandAndPasteSnippet { template, paste } => {
+                let (d_iso, t_hms) = current_date_and_time()
+                let fresh_uuid = generate_macos_uuid()
+                s.live_date_iso = d_iso.clone()
+                s.live_time_hms = t_hms.clone()
+                s.live_uuid = fresh_uuid.clone()
+                let ctx = core.ExpansionContext {
+                    clipboard_history: s.clipboard.recent_texts()
+                    selection: ""
+                    date_iso: move d_iso
+                    time_hms: move t_hms
+                    uuid_value: move fresh_uuid
+                }
+                let args: Map<str, str> = Map.new()
+                let expanded = core.expand_template(template, ctx, args, false)
+                let ok = if paste { copy_and_paste_macos(expanded.text) } else { copy_macos_pasteboard(expanded.text) }
+                if ok {
+                    s.last_pasteboard = expanded.text.clone()
+                }
+            }
+            OsAction.PollClipboard => {
+                let front = query_frontmost_app()
+                if front != "bloodcast" && front != "Bloodcast" {
+                    s.frontmost_app = move front
+                }
+                let (d_iso, t_hms) = current_date_and_time()
+                s.live_date_iso = move d_iso
+                s.live_time_hms = move t_hms
+                if read_macos_pasteboard() is .Some(pb) {
+                    if pb != s.last_pasteboard {
+                        s.last_pasteboard = pb.clone()
+                        let _ = s.clipboard.record(pb, s.frontmost_app, 0u64)
+                        let path = std.path.join(s.config_dir, "clipboard.json")
+                        let _ = try { core.save_clipboard(s.clipboard, path)?; true } catch { std.sys.IoError { .. } => false }
+                    }
+                }
+            }
+            OsAction.ReindexFiles => {
+                let fresh = fileindex.FileIndex.new()
+                let ignore = fileindex.IgnoreList.defaults(s.home_dir)
+                fileindex.crawl_dir(mut fresh, std.path.join(s.home_dir, "Desktop"), ignore, 2u64)
+                fileindex.crawl_dir(mut fresh, std.path.join(s.home_dir, "Documents"), ignore, 2u64)
+                fileindex.crawl_dir(mut fresh, std.path.join(s.home_dir, "Downloads"), ignore, 1u64)
+                s.files = move fresh
+            }
+            OsAction.RunSystemAction { id } => {
+                let res = execute_system_action(id, s.home_dir)
+                s.palette.status_message = res.output
+            }
+            OsAction.RunWindowCommand { cmd } => {
+                let target_app = if s.frontmost_app.is_empty() || s.frontmost_app == "bloodcast" || s.frontmost_app == "Bloodcast" { "Finder" } else { s.frontmost_app }
+                let res = execute_window_command(cmd, target_app, s.settings.window_gap)
+                s.palette.status_message = res.output
+            }
+            OsAction.ApplyWindowLayout { layout } => {
+                let res = apply_macos_window_layout(layout, s.settings.window_gap)
+                s.palette.status_message = res.output
+            }
+            OsAction.EnterWindowRoom { room } => {
+                let res = enter_macos_window_room(room, s.settings.window_gap)
+                s.palette.status_message = res.output
+            }
+            OsAction.RunAppleShortcut { name } => {
+                let res = run_macos_shortcut(name)
+                s.palette.status_message = if res.ok {
+                    if res.output.is_empty() { "Ran shortcut: ${name}" } else { res.output }
+                } else {
+                    "Shortcut failed: ${res.output}"
+                }
+            }
+            OsAction.RefreshOpenWindows => {
+                s.open_windows = list_open_macos_windows()
+                s.palette.status_message = "Found ${s.open_windows.len()} open windows"
+            }
+            OsAction.FocusWindow { app_name, window_index } => {
+                let _ = focus_macos_window(app_name, window_index)
+            }
+            OsAction.RefreshMenuItems => {
+                let target = if s.frontmost_app.is_empty() || s.frontmost_app == "bloodcast" { "Finder" } else { s.frontmost_app }
+                s.menu_items = list_macos_menu_items(target)
+                s.palette.status_message = "${s.menu_items.len()} menu items in ${target}"
+            }
+            OsAction.ClickMenuItem { app_name, menu_path } => {
+                let _ = click_macos_menu_item(app_name, menu_path)
+            }
+            OsAction.RefreshCalendar => {
+                s.calendar.events = fetch_macos_calendar_events()
+                s.palette.status_message = "Loaded ${s.calendar.events.len()} upcoming events"
+            }
+            OsAction.LookupDictionary { word } => {
+                s.dict_result = lookup_macos_dictionary(word)
+            }
+            OsAction.RunShellCommand { title, script, arg1, mode } => {
+                let res = run_zsh_script(script, arg1)
+                s.cmd_output_title = title.clone()
+                s.cmd_output_text = res.output.clone()
+                s.cmd_output_ok = res.ok
+                if mode == core.CommandOutputMode.Compact {
+                    s.palette.status_message = if res.output.is_empty() { "Done" } else { res.output }
+                } else if mode == core.CommandOutputMode.Inline && res.ok {
+                    let _ = copy_macos_pasteboard(res.output)
+                    s.palette.status_message = "Copied output of ${title}"
+                }
+            }
+            OsAction.ScanUninstall { app_name, app_path } => {
+                s.uninstall_paths = scan_app_uninstall_paths(app_name, app_path, s.home_dir)
+            }
+            OsAction.AskQuickAi { prompt } => {
+                let key = resolve_api_key(s)
+                let msgs: Vec<core.ChatMessage> = [core.ChatMessage { role: core.ChatRole.User, content: prompt.clone() }]
+                let res = call_ai_provider(s.settings.ai_config, key, msgs.view_of())
+                s.quick_ai_response = res.output
+            }
+            OsAction.SendAiChat { conv_id, prompt: _ } => {
+                if s.ai_chats.active_conversation() is .Some(conv) {
+                    let key = resolve_api_key(s)
+                    let res = call_ai_provider(s.settings.ai_config, key, conv.messages.view_of())
+                    s.ai_chats.append_message(conv_id, core.ChatRole.Assistant, res.output, 0u64)
+                    let path = std.path.join(s.config_dir, "ai_chats.json")
+                    let _ = try { core.save_ai_chats(s.ai_chats, path)?; true } catch { std.sys.IoError { .. } => false }
+                }
+            }
+            OsAction.RunAiQuickAction { action } => {
+                let clip_text = read_macos_pasteboard() ?? ""
+                if clip_text.trim().is_empty() {
+                    s.quick_ai_response = "Clipboard is empty. Copy some text first, then run ${core.ai_quick_action_title(action)}."
+                } else {
+                    let key = resolve_api_key(s)
+                    let prompt = core.ai_quick_action_prompt(action, clip_text)
+                    let msgs: Vec<core.ChatMessage> = [core.ChatMessage { role: core.ChatRole.User, content: move prompt }]
+                    let res = call_ai_provider(s.settings.ai_config, key, msgs.view_of())
+                    s.quick_ai_response = res.output
+                }
+            }
+            OsAction.SaveSettings => {
+                let p = std.path.join(s.config_dir, "settings.json")
+                let _ = try { core.save_settings(s.settings, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveUsage => {
+                let p = std.path.join(s.config_dir, "usage.json")
+                let _ = try { core.save_usage(s.usage, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveClipboard => {
+                let p = std.path.join(s.config_dir, "clipboard.json")
+                let _ = try { core.save_clipboard(s.clipboard, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveSnippets => {
+                let p = std.path.join(s.config_dir, "snippets.json")
+                let _ = try { core.save_snippets(s.snippets, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveQuicklinks => {
+                let p = std.path.join(s.config_dir, "quicklinks.json")
+                let _ = try { core.save_quicklinks(s.quicklinks, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveNotes => {
+                let p = std.path.join(s.config_dir, "notes.json")
+                let _ = try { core.save_notes(s.notes, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveCustomCommands => {
+                let p = std.path.join(s.config_dir, "custom_commands.json")
+                let _ = try { core.save_custom_commands(s.custom_commands, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveLayouts => {
+                let p = std.path.join(s.config_dir, "layouts.json")
+                let _ = try { core.save_layouts(s.layouts, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveRooms => {
+                let p = std.path.join(s.config_dir, "rooms.json")
+                let _ = try { core.save_rooms(s.rooms, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveEmoji => {
+                let p = std.path.join(s.config_dir, "emoji.json")
+                let _ = try { core.save_emoji_store(s.emoji, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveCalcHistory => {
+                let p = std.path.join(s.config_dir, "calc_history.json")
+                let _ = try { core.save_calc_history(s.calc_history, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.SaveAiChats => {
+                let p = std.path.join(s.config_dir, "ai_chats.json")
+                let _ = try { core.save_ai_chats(s.ai_chats, p)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            OsAction.ExportBackup => {
+                let path = std.path.join(s.config_dir, "backup.json")
+                let bundle = core.BackupBundle {
+                    schema_version: 1u64
+                    app_name: "Bloodcast"
+                    settings: s.settings.clone()
+                    snippets: s.snippets.clone()
+                    quicklinks: s.quicklinks.clone()
+                    notes: s.notes.clone()
+                    custom_commands: s.custom_commands.clone()
+                    layouts: s.layouts.clone()
+                    rooms: s.rooms.clone()
+                    emoji: s.emoji.clone()
+                    calc_history: s.calc_history.clone()
+                }
+                let ok = try { core.save_backup(bundle, path)?; true } catch { std.sys.IoError { .. } => false }
+                s.palette.status_message = if ok { "Exported backup to ${path}" } else { "Failed to export backup" }
+            }
+            OsAction.ImportBackup => {
+                let path = std.path.join(s.config_dir, "backup.json")
+                let restored: Option<core.BackupBundle> = try {
+                    .Some(core.load_backup(path)?)
+                } catch {
+                    std.sys.IoError { .. } => .None
+                    std.Malformed { .. } => .None
+                    std.json.Bad { .. } => .None
+                }
+                if restored is .Some(b) {
+                    s.settings = b.settings
+                    s.snippets = b.snippets
+                    s.quicklinks = b.quicklinks
+                    s.notes = b.notes
+                    s.custom_commands = b.custom_commands
+                    s.layouts = b.layouts
+                    s.rooms = b.rooms
+                    s.emoji = b.emoji
+                    s.calc_history = b.calc_history
+                    s.palette.status_message = "Restored Bloodcast backup"
+                } else {
+                    s.palette.status_message = "No valid backup found at ${path}"
+                }
+            }
+        }
+    }
+}
+
+priv fn center_palette_on_pointer(host: u64) needs { ui.WindowHost } {
+    if host == 0u64 {
+        return
+    }
+    let metrics: Vec<ui.DisplayMetrics> = [ui.DisplayMetrics.zero()]
+    if ui.WindowHost.display_at_pointer(host, mut metrics.items.slice_mut(0u64, 1u64)) != 0u64 {
+        let vis = metrics[0u64].visible_rect()
+        let px = vis.x + (vis.w - 750.0) * 0.5
+        let py = vis.y + vis.h * 0.18
+        let _ = ui.WindowHost.set_panel_origin(host, px, py)
+    }
+}
+
+priv fn apply_palette_glass(host: u64, dark: bool) needs { ui.WindowHost } {
+    if host == 0u64 {
+        return
+    }
+    let knobs = ui.GlassKnobs {
+        glass_opacity: 0.85
+        frost_opacity: 0.35
+        tint_alpha: if dark { 0.45 } else { 0.55 }
+        corner_radius: 20.0
+        tint_rgb: if dark { 0x0E0E11u32 } else { 0xF8F7F8u32 }
+        style: ui.GlassStyle.Regular
+        appearance: if dark { ui.GlassAppearance.Dark } else { ui.GlassAppearance.Light }
+    }
+    let arr: Vec<ui.GlassKnobs> = [knobs]
+    let _ = ui.WindowHost.set_glass(host, arr.view_of())
+}
+
+priv fn register_configured_hotkey(host: u64, hotkey_label: str) needs { ui.WindowHost } {
+    if host == 0u64 {
+        return
+    }
+    let _ = ui.WindowHost.unregister_hotkey(host, 1u64)
+    let spec = core.parse_hotkey(hotkey_label)
+    let mods = ui.Mods {
+        cmd: spec.cmd
+        opt: spec.opt
+        ctrl: spec.ctrl
+        shift: spec.shift
+    }
+    let bits = ui.engine.mac_mod_bits(mods).to_u64()
+    let _ = ui.WindowHost.register_hotkey(host, 1u64, spec.key_code, bits)
+}
+
+priv fn configure_palette_host(host: u64, dark: bool, hotkey_label: str) needs { ui.WindowHost } {
+    if host == 0u64 {
+        return
+    }
+    // Clip NSPanel corners cleanly to 20pt continuous radius & enable native macOS glass vibrancy
+    apply_palette_glass(host, dark)
+    register_configured_hotkey(host, hotkey_label)
+    center_palette_on_pointer(host)
+}
+
+/// Keep the currently highlighted row inside the active `v.scroll` viewport (returns `true` if scrolled).
+pub fn sync_palette_scroll(mut runner: ui.app.Runner<WinId, Msg>, s: BloodcastApp) -> bool {
+    let .Some(target) = active_scroll_target(s) else { return false }
+    let .Some(ix) = runner.find_slot(WinId.Palette) else { return false }
+    let .Some(slot) = runner.take_slot(ix) else { return false }
+    let moved = sync_scene_scroll(mut slot.session.scene, target)
+    if moved {
+        slot.session.scene.scroll_moved = true
+        slot.session.invalidate()
+    }
+    runner.restore_slot(ix, move slot)
+    if moved {
+        runner.wake_now()
+    }
+    moved
+}
+
+priv fn sync_scene_scroll(mut scene: ui.Scene<Msg>, target: ScrollTarget) -> bool {
+    let cur = scene.scroll_of(target.scroll_id)
+    let most: f32 = match (scene.rect_of(target.scroll_id), scene.rect_of(target.list_id)) {
+        (.Some(vr), .Some(cr)) => if cr.h > vr.h { cr.h - vr.h } else { 0.0 }
+        _ => 0.0
+    }
+    if target.at_top {
+        if cur > 0.0 {
+            return scene.eph.scroll_by(target.scroll_id, -cur, most, scene.now_ns)
+        }
+        return false
+    }
+    let .Some(vr) = scene.rect_of(target.scroll_id) else { return false }
+    let .Some(rr) = scene.rect_of(target.row_id) else { return false }
+    let margin: f32 = 8.0
+    let top_edge = vr.y + margin
+    let bot_edge = vr.y + vr.h - margin
+    let dy: f32 = if rr.y < top_edge {
+        rr.y - top_edge
+    } else if rr.y + rr.h > bot_edge {
+        (rr.y + rr.h) - bot_edge
+    } else {
+        0.0
+    }
+    if dy == 0.0 {
+        return false
+    }
+    scene.eph.scroll_by(target.scroll_id, dy, most, scene.now_ns)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let state = bootstrap_app()
+        provide { ui.WindowHost } {
+            let runner = ui.app.Runner.open<WinId, Msg>()
+            runner.set_quit_policy(ui.app.QuitPolicy.Explicit)
+            defer runner.close()
+            let configured_host: u64 = 0
+            let was_visible = true
+            let was_dark = is_dark_theme(state.settings.appearance)
+            let active_hotkey = state.settings.hotkey.clone()
+            while runner.next(mut state, describe_shell, draw_window, on_message) {
+                let h = runner.window_handle(WinId.Palette)
+                let now_dark = is_dark_theme(state.settings.appearance)
+                if h != 0u64 && h != configured_host {
+                    configured_host = h
+                    was_dark = now_dark
+                    active_hotkey = state.settings.hotkey.clone()
+                    configure_palette_host(h, now_dark, active_hotkey)
+                } else if h != 0u64 {
+                    if now_dark != was_dark {
+                        was_dark = now_dark
+                        apply_palette_glass(h, now_dark)
+                    }
+                    if state.settings.hotkey != active_hotkey {
+                        active_hotkey = state.settings.hotkey.clone()
+                        register_configured_hotkey(h, active_hotkey)
+                    }
+                }
+                if h != 0u64 && !state.palette_visible && was_visible {
+                    // Hide immediately before draining `open` so the launched app takes clean focus
+                    let _ = ui.WindowHost.set_visible(h, 0u64)
+                } else if h != 0u64 && state.palette_visible && !was_visible {
+                    center_palette_on_pointer(h)
+                }
+                was_visible = state.palette_visible
+                if state.palette_visible && state.needs_scroll_sync {
+                    state.needs_scroll_sync = false
+                    let _ = sync_palette_scroll(mut runner, state)
+                }
+                drain_os_actions(mut state)
+            }
+        }
+        drain_os_actions(mut state)
+        0u8
+    }
+}

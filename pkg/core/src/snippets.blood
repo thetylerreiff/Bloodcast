@@ -1,0 +1,296 @@
+namespace core;
+
+/// A reusable text expansion snippet.
+@derive(std.Json, Eq)
+pub struct Snippet {
+    pub id: u64
+    pub name: str
+    pub keyword: str
+    pub text: str
+    pub pinned: bool
+}
+
+/// Injected dynamic inputs for snippet template expansion (100% deterministic under test).
+pub struct ExpansionContext {
+    pub clipboard_history: Vec<str>
+    pub selection: str
+    pub date_iso: str
+    pub time_hms: str
+    pub uuid_value: str
+}
+
+/// Output of expanding a snippet or quicklink template.
+pub struct ExpansionResult {
+    pub text: str
+    pub cursor_offset_from_end: Option<u64>
+    pub missing_arguments: Vec<str>
+}
+
+/// Expand dynamic snippet template placeholders:
+/// `{clipboard}`, `{clipboard:N}`, `{selection}`, `{date}`, `{time}`, `{uuid}`, `{cursor}`,
+/// `{argument}`, `{argument:name}`, `{query}`.
+pub fn expand_template(
+    template: str,
+    ctx: ExpansionContext,
+    user_args: Map<str, str>,
+    percent_encode_values: bool,
+) -> ExpansionResult {
+    let out = std.bytes.Bytes.with_capacity(template.len())
+    let cursor_at: Option<u64> = .None
+    let missing: Vec<str> = []
+    let n = template.len()
+    let i: u64 = 0
+    while i < n {
+        if template.byte(i) == '{' {
+            let close: Option<u64> = try {
+                .Some(template.find_from("}", i + 1u64)?)
+            } catch {
+                NotFound => .None
+            }
+            if close is .Some(end_idx) {
+                let inner_view: view str = template[(i + 1u64)..end_idx]
+                let inner = inner_view.trim()
+                if inner == "cursor" {
+                    if cursor_at.is_none() {
+                        cursor_at = .Some(out.len())
+                    }
+                    i = end_idx + 1u64
+                    continue
+                }
+                if inner == "clipboard" {
+                    if !ctx.clipboard_history.is_empty() {
+                        push_expanded(mut out, ctx.clipboard_history[0u64], percent_encode_values)
+                    }
+                    i = end_idx + 1u64
+                    continue
+                }
+                if inner.starts_with("clipboard:") {
+                    let rest: view str = inner[10u64..inner.len()]
+                    let offset = try {
+                        std.num.parse_u64(rest.trim())?
+                    } catch {
+                        std.Malformed { .. } => 0u64
+                        std.Overflow => 0u64
+                    }
+                    if offset < ctx.clipboard_history.len() {
+                        push_expanded(mut out, ctx.clipboard_history[offset], percent_encode_values)
+                    }
+                    i = end_idx + 1u64
+                    continue
+                }
+                if inner == "selection" {
+                    push_expanded(mut out, ctx.selection, percent_encode_values)
+                    i = end_idx + 1u64
+                    continue
+                }
+                if inner == "date" {
+                    push_expanded(mut out, ctx.date_iso, percent_encode_values)
+                    i = end_idx + 1u64
+                    continue
+                }
+                if inner == "time" {
+                    push_expanded(mut out, ctx.time_hms, percent_encode_values)
+                    i = end_idx + 1u64
+                    continue
+                }
+                if inner == "uuid" {
+                    push_expanded(mut out, ctx.uuid_value, percent_encode_values)
+                    i = end_idx + 1u64
+                    continue
+                }
+                if inner == "query" || inner == "argument" || inner.starts_with("argument:") {
+                    let arg_name = if inner == "query" {
+                        "query"
+                    } else if inner == "argument" {
+                        "Argument"
+                    } else {
+                        let tail: view str = inner[9u64..inner.len()]
+                        tail.trim()
+                    }
+                    if user_args.get_view(arg_name) is .Some(v) {
+                        push_expanded(mut out, v, percent_encode_values)
+                    } else {
+                        if !missing.contains(arg_name) {
+                            missing.push(arg_name)
+                        }
+                    }
+                    i = end_idx + 1u64
+                    continue
+                }
+            }
+        }
+        out.push_byte(template.byte(i))
+        i += 1u64
+    }
+    let final_len = out.len()
+    let cursor_from_end: Option<u64> = match cursor_at {
+        .Some(pos) => .Some(final_len - pos)
+        .None => .None
+    }
+    ExpansionResult {
+        text: out.to_str() ?? ""
+        cursor_offset_from_end: cursor_from_end
+        missing_arguments: move missing
+    }
+}
+
+priv fn push_expanded(mut out: std.bytes.Bytes, value: str, encode: bool) {
+    if encode {
+        out.push_str(percent_encode(value))
+    } else {
+        out.push_str(value)
+    }
+}
+
+/// Persistent collection of user snippets.
+@derive(std.Json)
+pub struct SnippetsStore {
+    pub snippets: Vec<Snippet>
+    pub next_id: u64
+}
+
+pub fn SnippetsStore.new() -> SnippetsStore {
+    SnippetsStore { snippets: [], next_id: 1u64 }
+}
+
+pub fn SnippetsStore.add(mut store: SnippetsStore, name: str, keyword: str, text: str) -> u64 {
+    let id = store.next_id
+    store.next_id += 1u64
+    store.snippets.push(Snippet {
+        id: id
+        name: name.clone()
+        keyword: keyword.clone()
+        text: text.clone()
+        pinned: false
+    })
+    id
+}
+
+pub fn SnippetsStore.update(mut store: SnippetsStore, id: u64, name: str, keyword: str, text: str) -> bool {
+    for i in 0u64..store.snippets.len() {
+        if store.snippets[i].id == id {
+            store.snippets[i].name = name.clone()
+            store.snippets[i].keyword = keyword.clone()
+            store.snippets[i].text = text.clone()
+            return true
+        }
+    }
+    false
+}
+
+pub fn SnippetsStore.delete(mut store: SnippetsStore, id: u64) -> bool {
+    let kept: Vec<Snippet> = []
+    let removed = false
+    for s in store.snippets {
+        if s.id == id {
+            removed = true
+        } else {
+            kept.push(clone_snippet(s))
+        }
+    }
+    store.snippets = move kept
+    removed
+}
+
+pub fn SnippetsStore.toggle_pin(mut store: SnippetsStore, id: u64) -> bool {
+    for i in 0u64..store.snippets.len() {
+        if store.snippets[i].id == id {
+            let next = !store.snippets[i].pinned
+            store.snippets[i].pinned = next
+            return next
+        }
+    }
+    false
+}
+
+pub fn SnippetsStore.find_by_id(store: SnippetsStore, id: u64) -> Option<Snippet> {
+    for s in store.snippets {
+        if s.id == id {
+            return .Some(clone_snippet(s))
+        }
+    }
+    .None
+}
+
+pub fn save_snippets(store: SnippetsStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_snippets(path: str) -> SnippetsStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return SnippetsStore.new()
+        std.Malformed { .. } => return SnippetsStore.new()
+    }
+    try {
+        std.json.decode<SnippetsStore>(text)?
+    } catch {
+        std.json.Bad { .. } => SnippetsStore.new()
+    }
+}
+
+pub fn SnippetsStore.find_by_keyword(store: SnippetsStore, keyword: str) -> Option<Snippet> {
+    if keyword.is_empty() {
+        return .None
+    }
+    for s in store.snippets {
+        if !s.keyword.is_empty() && s.keyword == keyword {
+            return .Some(clone_snippet(s))
+        }
+    }
+    .None
+}
+
+pub fn SnippetsStore.search(store: SnippetsStore, query: str) -> Vec<Snippet> {
+    let q = query.trim()
+    let out: Vec<Snippet> = []
+    for s in store.snippets {
+        if q.is_empty()
+            || fuzzy_match(q, s.name).is_some()
+            || fuzzy_match(q, s.keyword).is_some()
+            || fuzzy_match(q, s.text).is_some()
+        {
+            out.push(clone_snippet(s))
+        }
+    }
+    out
+}
+
+priv fn clone_snippet(s: Snippet) -> Snippet {
+    Snippet {
+        id: s.id
+        name: s.name.clone()
+        keyword: s.keyword.clone()
+        text: s.text.clone()
+        pinned: s.pinned
+    }
+}
+
+/// Format two 64-bit random words as a canonical lowercase RFC 4122 UUID v4.
+pub fn format_uuid_v4(hi: u64, lo: u64) -> str {
+    let v_hi = (hi & 0xFFFF_FFFF_FFFF_0FFFu64) | 0x0000_0000_0000_4000u64
+    let v_lo = (lo & 0x3FFF_FFFF_FFFF_FFFFu64) | 0x8000_0000_0000_0000u64
+    let out = std.bytes.Bytes.with_capacity(36u64)
+    push_hex_n(mut out, v_hi >> 32u64, 8u64)
+    out.push_byte('-')
+    push_hex_n(mut out, (v_hi >> 16u64) & 0xFFFFu64, 4u64)
+    out.push_byte('-')
+    push_hex_n(mut out, v_hi & 0xFFFFu64, 4u64)
+    out.push_byte('-')
+    push_hex_n(mut out, v_lo >> 48u64, 4u64)
+    out.push_byte('-')
+    push_hex_n(mut out, v_lo & 0xFFFF_FFFF_FFFFu64, 12u64)
+    out.to_str() ?? ""
+}
+
+priv fn push_hex_n(mut out: std.bytes.Bytes, value: u64, digits: u64) {
+    let i: u64 = digits
+    while i > 0u64 {
+        i -= 1u64
+        let nib = ((value >> (i * 4u64)) & 0xFu64).to_u8()
+        let ch: u8 = if nib < 10u8 { '0' + nib } else { 'a' + (nib - 10u8) }
+        out.push_byte(ch)
+    }
+}

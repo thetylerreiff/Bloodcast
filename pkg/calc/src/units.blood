@@ -1,0 +1,233 @@
+namespace calc;
+
+pub fn unit_category(u: Unit) -> UnitCategory {
+    match u {
+        Unit.Millimeter | Unit.Centimeter | Unit.Meter | Unit.Kilometer
+        | Unit.Inch | Unit.Foot | Unit.Yard | Unit.Mile => UnitCategory.Length
+        Unit.Milligram | Unit.Gram | Unit.Kilogram | Unit.Ounce | Unit.Pound => UnitCategory.Mass
+        Unit.Celsius | Unit.Fahrenheit | Unit.Kelvin => UnitCategory.Temperature
+        Unit.Byte | Unit.Kilobyte | Unit.Megabyte | Unit.Gigabyte | Unit.Terabyte
+        | Unit.Kibibyte | Unit.Mebibyte | Unit.Gibibyte | Unit.Tebibyte => UnitCategory.Data
+        Unit.Millisecond | Unit.Second | Unit.Minute | Unit.Hour | Unit.Day | Unit.Week => UnitCategory.Time
+        Unit.MetersPerSecond | Unit.KilometersPerHour | Unit.MilesPerHour => UnitCategory.Speed
+    }
+}
+
+pub fn unit_symbol(u: Unit) -> str {
+    match u {
+        Unit.Millimeter => "mm"
+        Unit.Centimeter => "cm"
+        Unit.Meter => "m"
+        Unit.Kilometer => "km"
+        Unit.Inch => "in"
+        Unit.Foot => "ft"
+        Unit.Yard => "yd"
+        Unit.Mile => "mi"
+        Unit.Milligram => "mg"
+        Unit.Gram => "g"
+        Unit.Kilogram => "kg"
+        Unit.Ounce => "oz"
+        Unit.Pound => "lb"
+        Unit.Celsius => "°C"
+        Unit.Fahrenheit => "°F"
+        Unit.Kelvin => "K"
+        Unit.Byte => "B"
+        Unit.Kilobyte => "KB"
+        Unit.Megabyte => "MB"
+        Unit.Gigabyte => "GB"
+        Unit.Terabyte => "TB"
+        Unit.Kibibyte => "KiB"
+        Unit.Mebibyte => "MiB"
+        Unit.Gibibyte => "GiB"
+        Unit.Tebibyte => "TiB"
+        Unit.Millisecond => "ms"
+        Unit.Second => "s"
+        Unit.Minute => "min"
+        Unit.Hour => "hr"
+        Unit.Day => "d"
+        Unit.Week => "wk"
+        Unit.MetersPerSecond => "m/s"
+        Unit.KilometersPerHour => "km/h"
+        Unit.MilesPerHour => "mph"
+    }
+}
+
+pub fn unit_name(u: Unit) -> str {
+    match u {
+        Unit.Millimeter => "Millimeters"
+        Unit.Centimeter => "Centimeters"
+        Unit.Meter => "Meters"
+        Unit.Kilometer => "Kilometers"
+        Unit.Inch => "Inches"
+        Unit.Foot => "Feet"
+        Unit.Yard => "Yards"
+        Unit.Mile => "Miles"
+        Unit.Milligram => "Milligrams"
+        Unit.Gram => "Grams"
+        Unit.Kilogram => "Kilograms"
+        Unit.Ounce => "Ounces"
+        Unit.Pound => "Pounds"
+        Unit.Celsius => "Celsius"
+        Unit.Fahrenheit => "Fahrenheit"
+        Unit.Kelvin => "Kelvin"
+        Unit.Byte => "Bytes"
+        Unit.Kilobyte => "Kilobytes"
+        Unit.Megabyte => "Megabytes"
+        Unit.Gigabyte => "Gigabytes"
+        Unit.Terabyte => "Terabytes"
+        Unit.Kibibyte => "Kibibytes"
+        Unit.Mebibyte => "Mebibytes"
+        Unit.Gibibyte => "Gibibytes"
+        Unit.Tebibyte => "Tebibytes"
+        Unit.Millisecond => "Milliseconds"
+        Unit.Second => "Seconds"
+        Unit.Minute => "Minutes"
+        Unit.Hour => "Hours"
+        Unit.Day => "Days"
+        Unit.Week => "Weeks"
+        Unit.MetersPerSecond => "Meters/sec"
+        Unit.KilometersPerHour => "km/h"
+        Unit.MilesPerHour => "mph"
+    }
+}
+
+/// Resolve a lowercase ASCII unit token into a `Unit`.
+pub fn parse_unit(lower: str) -> Option<Unit> {
+    match lower {
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => .Some(Unit.Millimeter)
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => .Some(Unit.Centimeter)
+        "m" | "meter" | "meters" | "metre" | "metres" => .Some(Unit.Meter)
+        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => .Some(Unit.Kilometer)
+        "in" | "inch" | "inches" => .Some(Unit.Inch)
+        "ft" | "foot" | "feet" => .Some(Unit.Foot)
+        "yd" | "yard" | "yards" => .Some(Unit.Yard)
+        "mi" | "mile" | "miles" => .Some(Unit.Mile)
+        "mg" | "milligram" | "milligrams" => .Some(Unit.Milligram)
+        "g" | "gram" | "grams" => .Some(Unit.Gram)
+        "kg" | "kilogram" | "kilograms" | "kilo" | "kilos" => .Some(Unit.Kilogram)
+        "oz" | "ounce" | "ounces" => .Some(Unit.Ounce)
+        "lb" | "lbs" | "pound" | "pounds" => .Some(Unit.Pound)
+        "c" | "celsius" | "degc" => .Some(Unit.Celsius)
+        "f" | "fahrenheit" | "degf" => .Some(Unit.Fahrenheit)
+        "k" | "kelvin" => .Some(Unit.Kelvin)
+        "b" | "byte" | "bytes" => .Some(Unit.Byte)
+        "kb" | "kilobyte" | "kilobytes" => .Some(Unit.Kilobyte)
+        "mb" | "megabyte" | "megabytes" => .Some(Unit.Megabyte)
+        "gb" | "gigabyte" | "gigabytes" => .Some(Unit.Gigabyte)
+        "tb" | "terabyte" | "terabytes" => .Some(Unit.Terabyte)
+        "kib" | "kibibyte" | "kibibytes" => .Some(Unit.Kibibyte)
+        "mib" | "mebibyte" | "mebibytes" => .Some(Unit.Mebibyte)
+        "gib" | "gibibyte" | "gibibytes" => .Some(Unit.Gibibyte)
+        "tib" | "tebibyte" | "tebibytes" => .Some(Unit.Tebibyte)
+        "ms" | "millisecond" | "milliseconds" => .Some(Unit.Millisecond)
+        "s" | "sec" | "secs" | "second" | "seconds" => .Some(Unit.Second)
+        "min" | "mins" | "minute" | "minutes" => .Some(Unit.Minute)
+        "h" | "hr" | "hrs" | "hour" | "hours" => .Some(Unit.Hour)
+        "d" | "day" | "days" => .Some(Unit.Day)
+        "wk" | "wks" | "week" | "weeks" => .Some(Unit.Week)
+        "m/s" | "mps" => .Some(Unit.MetersPerSecond)
+        "km/h" | "kmh" | "kph" => .Some(Unit.KilometersPerHour)
+        "mph" => .Some(Unit.MilesPerHour)
+        _ => .None
+    }
+}
+
+priv fn to_base_linear(value: f64, u: Unit) -> f64 {
+    match u {
+        Unit.Millimeter => value * 0.001
+        Unit.Centimeter => value * 0.01
+        Unit.Meter => value
+        Unit.Kilometer => value * 1000.0
+        Unit.Inch => value * 0.0254
+        Unit.Foot => value * 0.3048
+        Unit.Yard => value * 0.9144
+        Unit.Mile => value * 1609.344
+        Unit.Milligram => value * 0.001
+        Unit.Gram => value
+        Unit.Kilogram => value * 1000.0
+        Unit.Ounce => value * 28.349523125
+        Unit.Pound => value * 453.59237
+        Unit.Byte => value
+        Unit.Kilobyte => value * 1000.0
+        Unit.Megabyte => value * 1_000_000.0
+        Unit.Gigabyte => value * 1_000_000_000.0
+        Unit.Terabyte => value * 1_000_000_000_000.0
+        Unit.Kibibyte => value * 1024.0
+        Unit.Mebibyte => value * 1_048_576.0
+        Unit.Gibibyte => value * 1_073_741_824.0
+        Unit.Tebibyte => value * 1_099_511_627_776.0
+        Unit.Millisecond => value * 0.001
+        Unit.Second => value
+        Unit.Minute => value * 60.0
+        Unit.Hour => value * 3600.0
+        Unit.Day => value * 86_400.0
+        Unit.Week => value * 604_800.0
+        Unit.MetersPerSecond => value
+        Unit.KilometersPerHour => value / 3.6
+        Unit.MilesPerHour => value * 0.44704
+        Unit.Celsius | Unit.Fahrenheit | Unit.Kelvin => value
+    }
+}
+
+priv fn from_base_linear(base: f64, u: Unit) -> f64 {
+    match u {
+        Unit.Millimeter => base / 0.001
+        Unit.Centimeter => base / 0.01
+        Unit.Meter => base
+        Unit.Kilometer => base / 1000.0
+        Unit.Inch => base / 0.0254
+        Unit.Foot => base / 0.3048
+        Unit.Yard => base / 0.9144
+        Unit.Mile => base / 1609.344
+        Unit.Milligram => base / 0.001
+        Unit.Gram => base
+        Unit.Kilogram => base / 1000.0
+        Unit.Ounce => base / 28.349523125
+        Unit.Pound => base / 453.59237
+        Unit.Byte => base
+        Unit.Kilobyte => base / 1000.0
+        Unit.Megabyte => base / 1_000_000.0
+        Unit.Gigabyte => base / 1_000_000_000.0
+        Unit.Terabyte => base / 1_000_000_000_000.0
+        Unit.Kibibyte => base / 1024.0
+        Unit.Mebibyte => base / 1_048_576.0
+        Unit.Gibibyte => base / 1_073_741_824.0
+        Unit.Tebibyte => base / 1_099_511_627_776.0
+        Unit.Millisecond => base / 0.001
+        Unit.Second => base
+        Unit.Minute => base / 60.0
+        Unit.Hour => base / 3600.0
+        Unit.Day => base / 86_400.0
+        Unit.Week => base / 604_800.0
+        Unit.MetersPerSecond => base
+        Unit.KilometersPerHour => base * 3.6
+        Unit.MilesPerHour => base / 0.44704
+        Unit.Celsius | Unit.Fahrenheit | Unit.Kelvin => base
+    }
+}
+
+/// Convert `value` from unit `from` to unit `to`. Returns `.None` on category mismatch.
+pub fn convert_unit(value: f64, from: Unit, to: Unit) -> Option<f64> {
+    let cat_from = unit_category(from)
+    let cat_to = unit_category(to)
+    if cat_from != cat_to {
+        return .None
+    }
+    if cat_from == UnitCategory.Temperature {
+        let celsius = match from {
+            Unit.Celsius => value
+            Unit.Fahrenheit => (value - 32.0) * 5.0 / 9.0
+            Unit.Kelvin => value - 273.15
+            _ => value
+        }
+        let out = match to {
+            Unit.Celsius => celsius
+            Unit.Fahrenheit => celsius * 9.0 / 5.0 + 32.0
+            Unit.Kelvin => celsius + 273.15
+            _ => celsius
+        }
+        return .Some(out)
+    }
+    let base = to_base_linear(value, from)
+    .Some(from_base_linear(base, to))
+}

@@ -1,0 +1,103 @@
+namespace fileindex;
+
+/// Category filter for File Search results.
+@derive(Copy, Eq)
+pub enum FileFilter {
+    All
+    Folders
+    Documents
+    Images
+    Audio
+    Video
+    Archives
+}
+
+pub fn filter_label(f: FileFilter) -> str {
+    match f {
+        FileFilter.All => "All"
+        FileFilter.Folders => "Folders"
+        FileFilter.Documents => "Documents"
+        FileFilter.Images => "Images"
+        FileFilter.Audio => "Audio"
+        FileFilter.Video => "Video"
+        FileFilter.Archives => "Archives"
+    }
+}
+
+priv fn ascii_lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Extract the lowercase file extension without leading dot, or `""`.
+pub fn path_extension(name: str) -> str {
+    let i = name.len()
+    while i > 0u64 {
+        i -= 1u64
+        let b = name.byte(i)
+        if b == '/' {
+            return ""
+        }
+        if b == '.' {
+            if i == 0u64 || i + 1u64 >= name.len() {
+                return ""
+            }
+            let ext: view str = name[(i + 1u64)..name.len()]
+            return ascii_lower_str(ext.to_owned())
+        }
+    }
+    ""
+}
+
+/// Classify a filename and directory flag against a `FileFilter`.
+pub fn filter_accepts(f: FileFilter, name: str, is_dir: bool) -> bool {
+    match f {
+        FileFilter.All => true
+        FileFilter.Folders => is_dir
+        FileFilter.Documents => {
+            if is_dir { return false }
+            match path_extension(name) {
+                "txt" | "md" | "markdown" | "pdf" | "doc" | "docx" | "rtf" | "pages"
+                | "csv" | "xls" | "xlsx" | "numbers" | "ppt" | "pptx" | "key"
+                | "json" | "yaml" | "yml" | "toml" | "xml" | "html" | "blood" | "swift" | "rs" | "ts" | "py" => true
+                _ => false
+            }
+        }
+        FileFilter.Images => {
+            if is_dir { return false }
+            match path_extension(name) {
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "svg" | "bmp" | "tiff" | "ico" => true
+                _ => false
+            }
+        }
+        FileFilter.Audio => {
+            if is_dir { return false }
+            match path_extension(name) {
+                "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "aiff" => true
+                _ => false
+            }
+        }
+        FileFilter.Video => {
+            if is_dir { return false }
+            match path_extension(name) {
+                "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v" => true
+                _ => false
+            }
+        }
+        FileFilter.Archives => {
+            if is_dir { return false }
+            match path_extension(name) {
+                "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "dmg" => true
+                _ => false
+            }
+        }
+    }
+}

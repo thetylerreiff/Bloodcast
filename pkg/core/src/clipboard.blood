@@ -1,0 +1,270 @@
+namespace core;
+
+/// Content classification for clipboard history entries.
+@derive(Copy, Eq, std.Json)
+pub enum ClipKind {
+    Text
+    Link
+    Code
+    Color
+    File
+}
+
+/// Filter chips on the Clipboard History screen.
+@derive(Copy, Eq)
+pub enum ClipFilter {
+    All
+    Pinned
+    Text
+    Links
+    Code
+    Colors
+}
+
+/// One stored clipboard item.
+@derive(std.Json, Eq)
+pub struct ClipItem {
+    pub id: u64
+    pub content: str
+    pub kind: ClipKind
+    pub source_app: str
+    pub pinned: bool
+    pub created_epoch_s: u64
+}
+
+/// Persistent clipboard history store with deduplication, pinning, and size cap.
+@derive(std.Json)
+pub struct ClipboardStore {
+    pub items: Vec<ClipItem>
+    pub next_id: u64
+    pub max_items: u64
+}
+
+pub fn classify_clip(content: str) -> ClipKind {
+    let t = content.trim()
+    if t.starts_with("http://") || t.starts_with("https://") {
+        return ClipKind.Link
+    }
+    if t.starts_with("#") && (t.len() == 4u64 || t.len() == 7u64 || t.len() == 9u64) {
+        let hex_ok = for i in 1u64..t.len() {
+            let b = t.byte(i)
+            let ok = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+            if !ok {
+                break false
+            }
+        } else {
+            true
+        }
+        if hex_ok {
+            return ClipKind.Color
+        }
+    }
+    if t.starts_with("/") && !t.contains("\n") {
+        return ClipKind.File
+    }
+    if t.contains("{") && t.contains("}") && (t.contains("fn ") || t.contains("func ") || t.contains("const ") || t.contains("return ")) {
+        return ClipKind.Code
+    }
+    ClipKind.Text
+}
+
+pub fn ClipboardStore.new(max_items: u64) -> ClipboardStore {
+    ClipboardStore {
+        items: []
+        next_id: 1u64
+        max_items: if max_items == 0u64 { 200u64 } else { max_items }
+    }
+}
+
+/// Record a newly copied string. Deduplicates exact matches by moving them to the top.
+pub fn ClipboardStore.record(mut store: ClipboardStore, content: str, source_app: str, now_epoch_s: u64) -> u64 {
+    if content.trim().is_empty() {
+        return 0u64
+    }
+    // Check for existing identical content
+    let existing_idx: Option<u64> = .None
+    for i in 0u64..store.items.len() {
+        if store.items[i].content == content {
+            existing_idx = .Some(i)
+            break
+        }
+    }
+    let pinned = false
+    let id = store.next_id
+    if existing_idx is .Some(idx) {
+        pinned = store.items[idx].pinned
+        id = store.items[idx].id
+        let kept: Vec<ClipItem> = []
+        for i in 0u64..store.items.len() {
+            if i != idx {
+                kept.push(clone_clip(store.items[i]))
+            }
+        }
+        store.items = move kept
+    } else {
+        store.next_id += 1u64
+    }
+
+    let item = ClipItem {
+        id: id
+        content: content.clone()
+        kind: classify_clip(content)
+        source_app: source_app.clone()
+        pinned: pinned
+        created_epoch_s: now_epoch_s
+    }
+
+    // Insert at front (most recent first)
+    let next_list: Vec<ClipItem> = []
+    next_list.push(move item)
+    for existing in store.items {
+        next_list.push(clone_clip(existing))
+    }
+    store.items = move next_list
+
+    // Trim unpinned oldest items beyond `max_items`
+    while store.items.len() > store.max_items {
+        let drop_idx: Option<u64> = .None
+        let i = store.items.len()
+        while i > 0u64 {
+            i -= 1u64
+            if !store.items[i].pinned {
+                drop_idx = .Some(i)
+                break
+            }
+        }
+        let .Some(di) = drop_idx else { break }
+        let trimmed: Vec<ClipItem> = []
+        for j in 0u64..store.items.len() {
+            if j != di {
+                trimmed.push(clone_clip(store.items[j]))
+            }
+        }
+        store.items = move trimmed
+    }
+    id
+}
+
+pub fn ClipboardStore.toggle_pin(mut store: ClipboardStore, id: u64) -> bool {
+    for i in 0u64..store.items.len() {
+        if store.items[i].id == id {
+            let cur = store.items[i].pinned
+            store.items[i].pinned = !cur
+            return !cur
+        }
+    }
+    false
+}
+
+pub fn ClipboardStore.delete(mut store: ClipboardStore, id: u64) -> bool {
+    let kept: Vec<ClipItem> = []
+    let removed = false
+    for item in store.items {
+        if item.id == id {
+            removed = true
+        } else {
+            kept.push(clone_clip(item))
+        }
+    }
+    store.items = move kept
+    removed
+}
+
+pub fn ClipboardStore.clear_unpinned(mut store: ClipboardStore) -> u64 {
+    let kept: Vec<ClipItem> = []
+    let removed: u64 = 0
+    for item in store.items {
+        if item.pinned {
+            kept.push(clone_clip(item))
+        } else {
+            removed += 1u64
+        }
+    }
+    store.items = move kept
+    removed
+}
+
+pub fn clip_kind_label(k: ClipKind) -> str {
+    match k {
+        ClipKind.Text => "Text"
+        ClipKind.Link => "Link"
+        ClipKind.Code => "Code"
+        ClipKind.Color => "Color"
+        ClipKind.File => "File"
+    }
+}
+
+pub fn ClipboardStore.search(store: ClipboardStore, query: str, filter: ClipFilter) -> Vec<ClipItem> {
+    let q = query.trim()
+    let pinned_hits: Vec<ClipItem> = []
+    let regular_hits: Vec<ClipItem> = []
+    for item in store.items {
+        let filter_ok = match filter {
+            ClipFilter.All => true
+            ClipFilter.Pinned => item.pinned
+            ClipFilter.Text => item.kind == ClipKind.Text
+            ClipFilter.Links => item.kind == ClipKind.Link
+            ClipFilter.Code => item.kind == ClipKind.Code
+            ClipFilter.Colors => item.kind == ClipKind.Color
+        }
+        if !filter_ok {
+            continue
+        }
+        if !q.is_empty() && fuzzy_match(q, item.content).is_none() && fuzzy_match(q, item.source_app).is_none() {
+            continue
+        }
+        if item.pinned {
+            pinned_hits.push(clone_clip(item))
+        } else {
+            regular_hits.push(clone_clip(item))
+        }
+    }
+    pinned_hits.append_move(move regular_hits)
+    pinned_hits
+}
+
+pub fn ClipboardStore.recent_texts(store: ClipboardStore) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in store.items {
+        out.push(item.content.clone())
+    }
+    out
+}
+
+pub fn save_clipboard(store: ClipboardStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent: Option<str> = try {
+        .Some(std.path.parent(path)?)
+    } catch {
+        NotFound => .None
+    }
+    if parent is .Some(dir) && !dir.is_empty() && dir != "/" {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let encoded = std.json.encode(store)
+    std.sys.write_text(path, encoded)?
+}
+
+pub fn load_clipboard(path: str) -> ClipboardStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return ClipboardStore.new(200u64)
+        std.Malformed { .. } => return ClipboardStore.new(200u64)
+    }
+    try {
+        std.json.decode<ClipboardStore>(text)?
+    } catch {
+        std.json.Bad { .. } => ClipboardStore.new(200u64)
+    }
+}
+
+priv fn clone_clip(c: ClipItem) -> ClipItem {
+    ClipItem {
+        id: c.id
+        content: c.content.clone()
+        kind: c.kind
+        source_app: c.source_app.clone()
+        pinned: c.pinned
+        created_epoch_s: c.created_epoch_s
+    }
+}

@@ -1,0 +1,888 @@
+namespace app;
+
+/// Clipboard History screen: split-pane list + live preview (with color swatch & stats).
+pub fn draw_clipboard_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    v.col("clip_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        // Type filter strip
+        v.row("clip_filters", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_clip_chip(mut v, "cf_all", "All", core.ClipFilter.All, s.clip_filter, dark)
+            draw_clip_chip(mut v, "cf_pin", "Pinned", core.ClipFilter.Pinned, s.clip_filter, dark)
+            draw_clip_chip(mut v, "cf_txt", "Text", core.ClipFilter.Text, s.clip_filter, dark)
+            draw_clip_chip(mut v, "cf_lnk", "Links", core.ClipFilter.Links, s.clip_filter, dark)
+            draw_clip_chip(mut v, "cf_cod", "Code", core.ClipFilter.Code, s.clip_filter, dark)
+            draw_clip_chip(mut v, "cf_col", "Colors", core.ClipFilter.Colors, s.clip_filter, dark)
+        }
+
+        let items = s.clipboard.search(s.palette.query, s.clip_filter)
+        if items.is_empty() {
+            v.text("empty_clip", "No clipboard entries match this filter.", sub_st)
+            return
+        }
+        let sel = s.palette.clamped_selection(items.len())
+        let selected = items[sel]
+        let row_st = v.style(style_row(false, dark))
+        let sel_st = v.style(style_row(true, dark))
+        let sep_st = v.style(style_separator(dark))
+
+        // Split pane: 290pt list + hairline + Preview Pane
+        v.row("clip_split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.scroll("clip_list_sc", ui.Box { w: ui.Sizing.fixed(290.0), h: .Fill }) { mut v =>
+                v.col("clip_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    for i in 0u64..items.len() {
+                        let it = items[i]
+                        let st = if i == sel { sel_st } else { row_st }
+                        let badge = if it.pinned { "PIN" } else { core.clip_kind_label(it.kind) }
+                        v.row_at("cr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                            v.on_click(Msg.SelectRow { index: i })
+                            v.col("crc", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.text("t", preview_line(it.content, 30u64), title_st)
+                                v.text("s", it.source_app, trail_st)
+                            }
+                            v.text("b", badge, trail_st)
+                        }
+                    }
+                }
+            }
+
+            v.col("clip_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+
+            // Right preview pane
+            v.col("clip_preview", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(6.0) }) { mut v =>
+                if selected.kind == core.ClipKind.Color {
+                    if core.parse_color_query(selected.content) is .Some(cp) {
+                        let sw_st = v.style(ui.Style.plain().with_bg(ui.Color.srgb(cp.r, cp.g, cp.b, 1.0)).with_radius(12.0).with_border(1.0, col_border(dark)))
+                        v.row("clip_sw", ui.Box { w: .Fill, h: ui.Sizing.fixed(84.0), style: sw_st }) { mut _v => }
+                    }
+                }
+                v.scroll("clip_body_sc", ui.Box { w: .Fill, h: .Fill, style: v.style(style_code_block(dark)) }) { mut v =>
+                    v.text("clip_body", selected.content, title_st)
+                }
+                v.row("clip_meta", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    let words = core.note_word_count(selected.content)
+                    v.text("cm_txt", "${core.clip_kind_label(selected.kind)} · ${selected.content.len()} chars · ${words} words · ${selected.source_app}", trail_st)
+                    v.row("cm_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.button_styled("cm_pin", if selected.pinned { "Unpin" } else { "Pin" }, v.style(style_bar_pill(selected.pinned, dark)), Msg.ToggleClipPin { id: selected.id })
+                        v.button_styled("cm_copy", "Copy", v.style(style_primary_btn()), Msg.Activate)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_clip_chip(mut v: ui.View<Msg>, key: str, label: str, f: core.ClipFilter, active: core.ClipFilter, dark: bool) {
+    v.button_styled(key, label, v.style(style_bar_pill(f == active, dark)), Msg.SetClipFilter { filter: f })
+}
+
+/// Emoji & Symbols Picker: 8-column tile grid with category filter chips & skin tone selector.
+pub fn draw_emoji_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    v.col("emoji_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        // Category chips
+        v.row("em_cats", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            draw_emoji_cat(mut v, "ec_all", "All", core.EmojiCategory.All, s.emoji_category, dark)
+            draw_emoji_cat(mut v, "ec_frq", "Frequent", core.EmojiCategory.Frequent, s.emoji_category, dark)
+            draw_emoji_cat(mut v, "ec_smi", "Smileys", core.EmojiCategory.Smileys, s.emoji_category, dark)
+            draw_emoji_cat(mut v, "ec_ppl", "People", core.EmojiCategory.People, s.emoji_category, dark)
+            draw_emoji_cat(mut v, "ec_nat", "Nature", core.EmojiCategory.Nature, s.emoji_category, dark)
+            draw_emoji_cat(mut v, "ec_obj", "Tech", core.EmojiCategory.Objects, s.emoji_category, dark)
+            draw_emoji_cat(mut v, "ec_sym", "Symbols", core.EmojiCategory.Symbols, s.emoji_category, dark)
+            draw_emoji_cat(mut v, "ec_flg", "Flags", core.EmojiCategory.Flags, s.emoji_category, dark)
+        }
+
+        // Skin tone strip
+        v.row("em_tones", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.row("tone_btns", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                v.text("tl", "Tone:", trail_st)
+                draw_tone_btn(mut v, "tn_0", "👋", core.SkinTone.Default, s.emoji.skin_tone, dark)
+                draw_tone_btn(mut v, "tn_1", "👋🏻", core.SkinTone.Light, s.emoji.skin_tone, dark)
+                draw_tone_btn(mut v, "tn_2", "👋🏼", core.SkinTone.MediumLight, s.emoji.skin_tone, dark)
+                draw_tone_btn(mut v, "tn_3", "👋🏽", core.SkinTone.Medium, s.emoji.skin_tone, dark)
+                draw_tone_btn(mut v, "tn_4", "👋🏾", core.SkinTone.MediumDark, s.emoji.skin_tone, dark)
+                draw_tone_btn(mut v, "tn_5", "👋🏿", core.SkinTone.Dark, s.emoji.skin_tone, dark)
+            }
+            let items = s.emoji.search(s.palette.query, s.emoji_category)
+            if !items.is_empty() {
+                let sel = s.palette.clamped_selection(items.len())
+                v.text("em_name", "${items[sel].glyph}  ${items[sel].name}", sub_st)
+            }
+        }
+
+        let items = s.emoji.search(s.palette.query, s.emoji_category)
+        if items.is_empty() {
+            v.text("empty_em", "No emojis match this search.", sub_st)
+            return
+        }
+        let sel = s.palette.clamped_selection(items.len())
+        let cols: u64 = 10
+        let cell_st = v.style(style_emoji_cell(false, dark))
+        let cell_sel_st = v.style(style_emoji_cell(true, dark))
+
+        v.scroll("em_grid_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("em_rows", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                let row_idx: u64 = 0
+                let i: u64 = 0
+                while i < items.len() {
+                    let start = i
+                    let end = if start + cols > items.len() { items.len() } else { start + cols }
+                    v.row_at("er", row_idx, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        for idx in start..end {
+                            let item = items[idx]
+                            let disp = core.apply_skin_tone(item, s.emoji.skin_tone)
+                            let st = if idx == sel { cell_sel_st } else { cell_st }
+                            v.row_at(
+                                "ec",
+                                idx,
+                                ui.Box {
+                                    w: ui.Sizing.fixed(64.0)
+                                    h: ui.Sizing.fixed(52.0)
+                                    align: .Center
+                                    justify: .Center
+                                    style: st
+                                },
+                            ) { mut v =>
+                                v.on_click(Msg.ActivateRow { index: idx })
+                                if item.category == core.EmojiCategory.Symbols {
+                                    v.text("g", disp, st)
+                                } else {
+                                    v.icon(
+                                        "g",
+                                        disp,
+                                        ui.Size { w: 28.0, h: 28.0 },
+                                        ui.IconSpec {
+                                            kind: ui.IconKind.Emoji
+                                            tint: ui.IconTint.Native {}
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    i = end
+                    row_idx += 1u64
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_emoji_cat(mut v: ui.View<Msg>, key: str, label: str, cat: core.EmojiCategory, active: core.EmojiCategory, dark: bool) {
+    v.button_styled(key, label, v.style(style_bar_pill(cat == active, dark)), Msg.SetEmojiCategory { category: cat })
+}
+
+priv fn draw_tone_btn(mut v: ui.View<Msg>, key: str, label: str, t: core.SkinTone, active: core.SkinTone, dark: bool) {
+    v.button_styled(key, label, v.style(style_bar_pill(t == active, dark)), Msg.SetSkinTone { tone: t })
+}
+
+/// Snippets split-pane browser with live template expansion preview.
+pub fn draw_snippets_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let items = s.snippets.search(s.palette.query)
+    if items.is_empty() {
+        v.col("empty_sn", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+            v.text("esn_t", "No snippets match your search.", sub_st)
+            v.button_styled("esn_new", "Create Snippet", v.style(style_primary_btn()), Msg.RunMenuAction { kind: MenuActionKind.NewSnippet })
+        }
+        return
+    }
+    let sel = s.palette.clamped_selection(items.len())
+    let selected = items[sel]
+    let row_st = v.style(style_row(false, dark))
+    let sel_st = v.style(style_row(true, dark))
+    let sep_st = v.style(style_separator(dark))
+
+    v.row("snip_split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.scroll("snip_list_sc", ui.Box { w: ui.Sizing.fixed(290.0), h: .Fill }) { mut v =>
+            v.col("snip_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                for i in 0u64..items.len() {
+                    let sn = items[i]
+                    let st = if i == sel { sel_st } else { row_st }
+                    v.row_at("sr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                        v.on_click(Msg.SelectRow { index: i })
+                        v.text("t", sn.name, title_st)
+                        if !sn.keyword.is_empty() {
+                            draw_keycap(mut v, "kw", sn.keyword, dark)
+                        }
+                    }
+                }
+            }
+        }
+        v.col("snip_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+        v.col("snip_prev", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(6.0) }) { mut v =>
+            v.row("sp_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("sp_n", selected.name, v.style(style_heading(dark)))
+                v.row("sp_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("sp_edit", "Edit", v.style(style_secondary_btn(dark)), Msg.RunMenuAction { kind: MenuActionKind.EditSnippet })
+                    v.button_styled("sp_del", "Delete", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.DeleteSnippet })
+                }
+            }
+            v.text("sp_lbl1", "Template Source", trail_st)
+            v.col("sp_src", ui.Box { w: .Fill, h: .Hug, style: v.style(style_code_block(dark)) }) { mut v =>
+                v.text("sp_src_t", selected.text, sub_st)
+            }
+            let ctx = core.ExpansionContext {
+                clipboard_history: s.clipboard.recent_texts()
+                selection: ""
+                date_iso: s.live_date_iso.clone()
+                time_hms: s.live_time_hms.clone()
+                uuid_value: s.live_uuid.clone()
+            }
+            let args: Map<str, str> = Map.new()
+            let expanded = core.expand_template(selected.text, ctx, args, false)
+            v.text("sp_lbl2", "Live Expanded Output", trail_st)
+            v.scroll("sp_out", ui.Box { w: .Fill, h: .Fill, style: v.style(style_card(dark)) }) { mut v =>
+                v.text("sp_out_t", expanded.text, title_st)
+            }
+        }
+    }
+}
+
+/// Native in-palette Create / Edit Snippet Form.
+pub fn draw_snippet_editor(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+) {
+    let fld_st = v.style(style_form_field(dark))
+    v.col("sn_form", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.row("snf_top", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            v.col("snf_name", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("l1", "Name", sub_st)
+                v.field("sn_in_name", "Snippet title...", s.snip_draft_name, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+                    Msg.SnippetDraftName { text: move text }
+                }
+            }
+            v.col("snf_kw", ui.Box { w: ui.Sizing.fixed(180.0), h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("l2", "Keyword", sub_st)
+                v.field("sn_in_kw", ";keyword", s.snip_draft_keyword, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+                    Msg.SnippetDraftKeyword { text: move text }
+                }
+            }
+        }
+        v.text("l3", "Snippet Template", sub_st)
+        v.field("sn_in_txt", "Write template text with {date}, {clipboard}, {uuid}, {cursor}...", s.snip_draft_text, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(110.0), style: fld_st }) { move text =>
+            Msg.SnippetDraftText { text: move text }
+        }
+        v.row("sn_tokens", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("tk_lbl", "Insert:", sub_st)
+            v.button_styled("tk_dt", "{date}", v.style(style_bar_pill(false, dark)), Msg.SnippetInsertToken { token: "{date}" })
+            v.button_styled("tk_tm", "{time}", v.style(style_bar_pill(false, dark)), Msg.SnippetInsertToken { token: "{time}" })
+            v.button_styled("tk_cb", "{clipboard}", v.style(style_bar_pill(false, dark)), Msg.SnippetInsertToken { token: "{clipboard}" })
+            v.button_styled("tk_id", "{uuid}", v.style(style_bar_pill(false, dark)), Msg.SnippetInsertToken { token: "{uuid}" })
+            v.button_styled("tk_cr", "{cursor}", v.style(style_bar_pill(false, dark)), Msg.SnippetInsertToken { token: "{cursor}" })
+        }
+        v.row("sn_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            v.button_styled("sn_cancel", "Cancel", v.style(style_secondary_btn(dark)), Msg.BackOrClear)
+            v.button_styled("sn_save", "Save Snippet", v.style(style_primary_btn()), Msg.SaveSnippetDraft)
+        }
+    }
+}
+
+/// Quicklinks split-pane browser with inline `{query}` prompt bar.
+pub fn draw_quicklinks_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    v.col("ql_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        // Inline `{query}` argument bar when opening a parameterized quicklink
+        if s.ql_prompt_id is .Some(pid) {
+            if s.quicklinks.find_by_id(pid) is .Some(ql) {
+                let fld_st = v.style(style_form_field(dark))
+                v.row("ql_arg_bar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+                    v.text("qla_l", "${ql.name}:", title_st)
+                    v.field("ql_arg_fld", "Enter search query...", s.ql_prompt_arg, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                        Msg.QuicklinkArgChanged { text: move text }
+                    }
+                    v.button_styled("qla_go", "Open", v.style(style_primary_btn()), Msg.SubmitQuicklinkArg)
+                    v.button_styled("qla_x", "Cancel", v.style(style_secondary_btn(dark)), Msg.CancelQuicklinkArg)
+                }
+            }
+        }
+
+        let items = s.quicklinks.search(s.palette.query)
+        if items.is_empty() {
+            v.text("empty_ql", "No quicklinks match this search.", sub_st)
+            return
+        }
+        let sel = s.palette.clamped_selection(items.len())
+        let selected = items[sel]
+        let row_st = v.style(style_row(false, dark))
+        let sel_st = v.style(style_row(true, dark))
+        let sep_st = v.style(style_separator(dark))
+
+        v.row("ql_split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.scroll("ql_list_sc", ui.Box { w: ui.Sizing.fixed(290.0), h: .Fill }) { mut v =>
+                v.col("ql_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    for i in 0u64..items.len() {
+                        let ql = items[i]
+                        let st = if i == sel { sel_st } else { row_st }
+                        v.row_at("qr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                            v.on_click(Msg.SelectRow { index: i })
+                            v.text("t", ql.name, title_st)
+                            if !ql.alias.is_empty() {
+                                draw_keycap(mut v, "al", ql.alias, dark)
+                            }
+                        }
+                    }
+                }
+            }
+            v.col("ql_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+            v.col("ql_prev", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(6.0) }) { mut v =>
+                v.row("qp_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("qp_n", selected.name, v.style(style_heading(dark)))
+                    v.row("qp_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.button_styled("qp_edit", "Edit", v.style(style_secondary_btn(dark)), Msg.RunMenuAction { kind: MenuActionKind.EditQuicklink })
+                        v.button_styled("qp_del", "Delete", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.DeleteQuicklink })
+                    }
+                }
+                v.col("qp_url", ui.Box { w: .Fill, h: .Hug, style: v.style(style_code_block(dark)) }) { mut v =>
+                    v.text("qp_u", selected.link, title_st)
+                }
+                if selected.has_placeholder() {
+                    v.text("qp_hint", "Uses {query} placeholder — press Enter to enter a search term.", sub_st)
+                }
+                v.text("qp_al", "Alias: ${if selected.alias.is_empty() { "(none)" } else { selected.alias }}", trail_st)
+            }
+        }
+    }
+}
+
+/// Native in-palette Create / Edit Quicklink Form.
+pub fn draw_quicklink_editor(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, _title_st: ui.StyleId, sub_st: ui.StyleId) {
+    let fld_st = v.style(style_form_field(dark))
+    v.col("ql_form", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.row("qlf_top", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            v.col("qlf_n", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("l1", "Name", sub_st)
+                v.field("ql_in_n", "Quicklink name...", s.ql_draft_name, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+                    Msg.QuicklinkDraftName { text: move text }
+                }
+            }
+            v.col("qlf_a", ui.Box { w: ui.Sizing.fixed(160.0), h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("l2", "Alias", sub_st)
+                v.field("ql_in_a", "gh, g, dev...", s.ql_draft_alias, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+                    Msg.QuicklinkDraftAlias { text: move text }
+                }
+            }
+        }
+        v.text("l3", "URL or Local Path (supports {query})", sub_st)
+        v.field("ql_in_l", "https://github.com/search?q={query} or ~/Developer", s.ql_draft_link, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(36.0), style: fld_st }) { move text =>
+            Msg.QuicklinkDraftLink { text: move text }
+        }
+        v.row("ql_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            v.button_styled("ql_cancel", "Cancel", v.style(style_secondary_btn(dark)), Msg.BackOrClear)
+            v.button_styled("ql_save", "Save Quicklink", v.style(style_primary_btn()), Msg.SaveQuicklinkDraft)
+        }
+    }
+}
+
+/// File Search split-pane screen with category chips & file metadata/actions pane.
+pub fn draw_files_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    v.col("files_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        v.row("file_filters", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            draw_file_chip(mut v, "ff_all", "All", fileindex.FileFilter.All, s.file_filter, dark)
+            draw_file_chip(mut v, "ff_dir", "Folders", fileindex.FileFilter.Folders, s.file_filter, dark)
+            draw_file_chip(mut v, "ff_doc", "Documents", fileindex.FileFilter.Documents, s.file_filter, dark)
+            draw_file_chip(mut v, "ff_img", "Images", fileindex.FileFilter.Images, s.file_filter, dark)
+            draw_file_chip(mut v, "ff_aud", "Audio", fileindex.FileFilter.Audio, s.file_filter, dark)
+            draw_file_chip(mut v, "ff_vid", "Video", fileindex.FileFilter.Video, s.file_filter, dark)
+            draw_file_chip(mut v, "ff_arc", "Archives", fileindex.FileFilter.Archives, s.file_filter, dark)
+        }
+
+        let items = s.files.search(s.palette.query, s.file_filter, 50u64)
+        if items.is_empty() {
+            v.text("empty_files", "No indexed files match this filter (${s.files.len()} total indexed).", sub_st)
+            return
+        }
+        let sel = s.palette.clamped_selection(items.len())
+        let selected = items[sel]
+        let row_st = v.style(style_row(false, dark))
+        let sel_st = v.style(style_row(true, dark))
+        let sep_st = v.style(style_separator(dark))
+
+        v.row("file_split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.scroll("file_list_sc", ui.Box { w: ui.Sizing.fixed(330.0), h: .Fill }) { mut v =>
+                v.col("file_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    for i in 0u64..items.len() {
+                        let f = items[i]
+                        let st = if i == sel { sel_st } else { row_st }
+                        v.row_at("fr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                            v.on_click(Msg.SelectRow { index: i })
+                            v.row("frl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                draw_file_icon(mut v, "ic", f.path)
+                                v.text("t", preview_line(f.name, 26u64), title_st)
+                            }
+                            v.text("b", if f.is_dir { "Folder" } else { "File" }, trail_st)
+                        }
+                    }
+                }
+            }
+            v.col("file_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+            v.col("file_meta", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(8.0) }) { mut v =>
+                v.text("fm_name", selected.name, v.style(style_heading(dark)))
+                v.text("fm_kind", if selected.is_dir { "Directory" } else { "Local File" }, sub_st)
+                v.col("fm_path_box", ui.Box { w: .Fill, h: .Hug, style: v.style(style_code_block(dark)) }) { mut v =>
+                    v.text("fm_path", selected.path, sub_st)
+                }
+                v.row("fm_acts", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("fm_open", "Open", v.style(style_primary_btn()), Msg.Activate)
+                    v.button_styled("fm_rev", "Reveal in Finder", v.style(style_secondary_btn(dark)), Msg.RunMenuAction { kind: MenuActionKind.RevealInFinder })
+                    v.button_styled("fm_cp", "Copy Path", v.style(style_secondary_btn(dark)), Msg.RunMenuAction { kind: MenuActionKind.CopyPathOrTarget })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_file_chip(mut v: ui.View<Msg>, key: str, label: str, f: fileindex.FileFilter, active: fileindex.FileFilter, dark: bool) {
+    v.button_styled(key, label, v.style(style_bar_pill(f == active, dark)), Msg.SetFileFilter { filter: f })
+}
+
+/// Notes split-pane browser inside the palette.
+pub fn draw_notes_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let items = s.notes.search(s.palette.query)
+    if items.is_empty() {
+        v.text("empty_notes", "No notes found. Click + New above to start writing.", sub_st)
+        return
+    }
+    let sel = s.palette.clamped_selection(items.len())
+    let selected = items[sel]
+    let row_st = v.style(style_row(false, dark))
+    let sel_st = v.style(style_row(true, dark))
+    let sep_st = v.style(style_separator(dark))
+
+    v.row("notes_split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.scroll("notes_list_sc", ui.Box { w: ui.Sizing.fixed(270.0), h: .Fill }) { mut v =>
+            v.col("notes_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                for i in 0u64..items.len() {
+                    let n = items[i]
+                    let st = if i == sel { sel_st } else { row_st }
+                    v.row_at("nr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                        v.on_click(Msg.SelectRow { index: i })
+                        v.text("t", core.derive_note_title(n.body), title_st)
+                        v.text("w", "${core.note_word_count(n.body)}w", trail_st)
+                    }
+                }
+            }
+        }
+        v.col("notes_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+        v.col("notes_prev", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(6.0) }) { mut v =>
+            v.row("np_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("np_t", core.derive_note_title(selected.body), v.style(style_heading(dark)))
+                v.row("np_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("np_ed", "Edit", v.style(style_secondary_btn(dark)), Msg.RunMenuAction { kind: MenuActionKind.EditNote })
+                    v.button_styled("np_win", "Float Window", v.style(style_primary_btn()), Msg.Activate)
+                }
+            }
+            v.scroll("np_body", ui.Box { w: .Fill, h: .Fill, style: v.style(style_card(dark)) }) { mut v =>
+                v.text("np_txt", selected.body, title_st)
+            }
+        }
+    }
+}
+
+pub fn draw_note_editor(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, _title_st: ui.StyleId, sub_st: ui.StyleId) {
+    let fld_st = v.style(style_form_field(dark))
+    v.col("nt_form", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.text("l1", "Markdown Note Body (first # line becomes the title)", sub_st)
+        v.field("nt_in_body", "# Title\nWrite note...", s.note_draft_body, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(220.0), style: fld_st }) { move text =>
+            Msg.NoteDraftBody { text: move text }
+        }
+        v.row("nt_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            v.button_styled("nt_cancel", "Cancel", v.style(style_secondary_btn(dark)), Msg.BackOrClear)
+            v.button_styled("nt_save", "Save Note", v.style(style_primary_btn()), Msg.SaveNoteDraft)
+        }
+    }
+}
+
+/// Calculator History screen.
+pub fn draw_calc_history_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let items = s.calc_history.search(s.palette.query)
+    if items.is_empty() {
+        v.text("empty_ch", "No calculations saved yet. Evaluate math in the launcher and press Enter to copy & save.", sub_st)
+        return
+    }
+    let sel = s.palette.clamped_selection(items.len())
+    let row_st = v.style(style_row(false, dark))
+    let sel_st = v.style(style_row(true, dark))
+    let ans_st = v.style(ui.Style.plain().with_color(col_green()).with_font(ui.Font.sized(15.0, 0u8)))
+    v.scroll("ch_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ch_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            for i in 0u64..items.len() {
+                let it = items[i]
+                let st = if i == sel { sel_st } else { row_st }
+                v.row_at("ch", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                    v.on_click(Msg.ActivateRow { index: i })
+                    v.col("chl", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.text("e", it.expression, title_st)
+                        v.text("b", "${it.source_badge} -> ${it.target_badge}", trail_st)
+                    }
+                    v.text("r", it.result, ans_st)
+                }
+            }
+        }
+    }
+}
+
+/// Quick AI inline palette screen (reached via Tab from Launcher or Quick AI command).
+pub fn draw_quick_ai_screen(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.col("qai_root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("qai_bar", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.row("qai_qa", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                v.button_styled("qa_fix", "Fix Grammar", v.style(style_bar_pill(false, dark)), Msg.QuickAiRunAction { action: core.AiQuickAction.FixGrammar })
+                v.button_styled("qa_rew", "Rewrite", v.style(style_bar_pill(false, dark)), Msg.QuickAiRunAction { action: core.AiQuickAction.Rewrite })
+                v.button_styled("qa_trn", "Translate", v.style(style_bar_pill(false, dark)), Msg.QuickAiRunAction { action: core.AiQuickAction.Translate })
+                v.button_styled("qa_sum", "Summarize", v.style(style_bar_pill(false, dark)), Msg.QuickAiRunAction { action: core.AiQuickAction.Summarize })
+            }
+            v.row("qai_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("qai_mod", "${core.ai_provider_label(s.settings.ai_config.provider)} · ${s.settings.ai_config.model}", sub_st)
+                v.button_styled("qai_win", "Chat Window", v.style(style_bar_pill(false, dark)), Msg.OpenAiChatWin)
+            }
+        }
+
+        if !s.quick_ai_prompt.is_empty() {
+            v.row("qai_p", ui.Box { w: .Fill, h: .Hug, style: v.style(style_card(dark)) }) { mut v =>
+                v.text("qai_pt", "Prompt: ${s.quick_ai_prompt}", sub_st)
+            }
+        }
+
+        v.scroll("qai_ans_sc", ui.Box { w: .Fill, h: .Fill, style: v.style(style_card(dark)) }) { mut v =>
+            let body = if s.quick_ai_response.is_empty() {
+                "Type any question above and press Enter, or click a Quick Action to transform your macOS clipboard."
+            } else {
+                s.quick_ai_response
+            }
+            v.text("qai_ans", body, title_st)
+        }
+
+        if !s.quick_ai_response.is_empty() {
+            v.row("qai_foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                v.button_styled("qai_cfg", "AI Settings", v.style(style_secondary_btn(dark)), Msg.OpenSettingsWin { tab: SettingsTab.Ai })
+                v.button_styled("qai_cp", "Copy Answer", v.style(style_primary_btn()), Msg.CopyQuickAi)
+            }
+        }
+    }
+}
+
+/// My Schedule (Calendar) screen.
+pub fn draw_schedule_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let items = s.calendar.search(s.palette.query)
+    if items.is_empty() {
+        v.col("empty_cal", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            v.text("ec1", "No upcoming macOS Calendar events loaded for the next 7 days.", sub_st)
+            v.button_styled("ec_ref", "Refresh Calendar", v.style(style_secondary_btn(dark)), Msg.RefreshCalendar)
+        }
+        return
+    }
+    let sel = s.palette.clamped_selection(items.len())
+    let row_st = v.style(style_row(false, dark))
+    let sel_st = v.style(style_row(true, dark))
+    v.scroll("cal_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("cal_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            for i in 0u64..items.len() {
+                let ev = items[i]
+                let st = if i == sel { sel_st } else { row_st }
+                v.row_at("ev", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                    v.on_click(Msg.ActivateRow { index: i })
+                    v.row("evl", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        draw_icon_tile(mut v, "ic", if !ev.meeting_url.is_empty() { "video.fill" } else { "calendar" }, core.IconTint.Red)
+                        v.col("evt", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                            v.text("t", ev.title, title_st)
+                            v.text("s", "${ev.start_label}  ·  ${ev.calendar_name}", trail_st)
+                        }
+                    }
+                    v.text("r", if !ev.meeting_url.is_empty() { "Join Video" } else { "Event" }, trail_st)
+                }
+            }
+        }
+    }
+}
+
+/// Dictionary definition viewer powered by macOS CoreServices Dictionary.
+pub fn draw_dictionary_screen(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.col("dict_root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        if !s.dict_word.is_empty() {
+            v.text("dict_w", s.dict_word, v.style(style_heading(dark)))
+        }
+        v.scroll("dict_sc", ui.Box { w: .Fill, h: .Fill, style: v.style(style_card(dark)) }) { mut v =>
+            let body = if s.dict_result.is_empty() {
+                "Type any English word in the search bar above and press Enter for its macOS Apple Dictionary definition."
+            } else {
+                s.dict_result
+            }
+            v.text("dict_txt", body, if s.dict_result.is_empty() { sub_st } else { title_st })
+        }
+    }
+}
+
+/// Custom Commands split-pane browser.
+pub fn draw_custom_commands_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let items = s.custom_commands.search(s.palette.query)
+    if items.is_empty() {
+        v.text("empty_cc", "No custom commands found.", sub_st)
+        return
+    }
+    let sel = s.palette.clamped_selection(items.len())
+    let selected = items[sel]
+    let row_st = v.style(style_row(false, dark))
+    let sel_st = v.style(style_row(true, dark))
+    let sep_st = v.style(style_separator(dark))
+
+    v.row("cc_split", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.scroll("cc_list_sc", ui.Box { w: ui.Sizing.fixed(290.0), h: .Fill }) { mut v =>
+            v.col("cc_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                for i in 0u64..items.len() {
+                    let cc = items[i]
+                    let st = if i == sel { sel_st } else { row_st }
+                    v.row_at("ccr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                        v.on_click(Msg.SelectRow { index: i })
+                        v.text("t", cc.name, title_st)
+                        v.text("m", core.output_mode_label(cc.mode), trail_st)
+                    }
+                }
+            }
+        }
+        v.col("cc_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+        v.col("cc_prev", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(6.0) }) { mut v =>
+            v.row("ccp_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("ccp_n", selected.name, v.style(style_heading(dark)))
+                v.row("ccp_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("ccp_ed", "Edit", v.style(style_secondary_btn(dark)), Msg.RunMenuAction { kind: MenuActionKind.EditCustomCommand })
+                    v.button_styled("ccp_run", "Run", v.style(style_primary_btn()), Msg.Activate)
+                }
+            }
+            v.scroll("ccp_code", ui.Box { w: .Fill, h: .Fill, style: v.style(style_code_block(dark)) }) { mut v =>
+                v.text("ccp_s", selected.script, title_st)
+            }
+            v.text("ccp_info", "Shell: ${selected.shell}  ·  Mode: ${core.output_mode_label(selected.mode)}", trail_st)
+        }
+    }
+}
+
+pub fn draw_custom_cmd_editor(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, _title_st: ui.StyleId, sub_st: ui.StyleId) {
+    let fld_st = v.style(style_form_field(dark))
+    v.col("cc_form", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.text("l1", "Command Name", sub_st)
+        v.field("cc_in_n", "e.g. Flush DNS Cache", s.cc_draft_name, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+            Msg.CustomCmdDraftName { text: move text }
+        }
+        v.text("l2", "Shell Script (/bin/zsh)", sub_st)
+        v.field("cc_in_s", "echo 'Hello'", s.cc_draft_script, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(100.0), style: fld_st }) { move text =>
+            Msg.CustomCmdDraftScript { text: move text }
+        }
+        v.row("cc_modes", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("lm", "Output:", sub_st)
+            v.button_styled("cm_f", "Full Output", v.style(style_bar_pill(s.cc_draft_mode == core.CommandOutputMode.FullOutput, dark)), Msg.CustomCmdDraftMode { mode: core.CommandOutputMode.FullOutput })
+            v.button_styled("cm_c", "Compact Toast", v.style(style_bar_pill(s.cc_draft_mode == core.CommandOutputMode.Compact, dark)), Msg.CustomCmdDraftMode { mode: core.CommandOutputMode.Compact })
+            v.button_styled("cm_i", "Copy Output", v.style(style_bar_pill(s.cc_draft_mode == core.CommandOutputMode.Inline, dark)), Msg.CustomCmdDraftMode { mode: core.CommandOutputMode.Inline })
+            v.button_styled("cm_s", "Silent", v.style(style_bar_pill(s.cc_draft_mode == core.CommandOutputMode.Silent, dark)), Msg.CustomCmdDraftMode { mode: core.CommandOutputMode.Silent })
+        }
+        v.row("cc_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            v.button_styled("cc_cancel", "Cancel", v.style(style_secondary_btn(dark)), Msg.BackOrClear)
+            v.button_styled("cc_save", "Save Command", v.style(style_primary_btn()), Msg.SaveCustomCmdDraft)
+        }
+    }
+}
+
+/// Terminal-style Command Output viewer.
+pub fn draw_command_output_screen(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.col("co_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("co_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("co_t", s.cmd_output_title, v.style(style_heading(dark)))
+            v.row("co_b", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                v.button_styled("co_cp", "Copy Output", v.style(style_secondary_btn(dark)), Msg.CopyCommandOutput)
+                v.button_styled("co_re", "Rerun", v.style(style_primary_btn()), Msg.RerunLastCommand)
+            }
+        }
+        v.scroll("co_sc", ui.Box { w: .Fill, h: .Fill, style: v.style(style_code_block(dark)) }) { mut v =>
+            v.text("co_txt", if s.cmd_output_text.is_empty() { "(no output)" } else { s.cmd_output_text }, title_st)
+        }
+        v.text("co_st", if s.cmd_output_ok { "Status: OK (exit 0)" } else { "Status: Failed" }, sub_st)
+    }
+}
+
+/// Window Switcher screen.
+pub fn draw_window_switcher_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let items = filtered_windows(s)
+    if items.is_empty() {
+        v.text("empty_ws", "No open windows reported (grant Accessibility permission to Bloodcast).", sub_st)
+        return
+    }
+    let sel = s.palette.clamped_selection(items.len())
+    let row_st = v.style(style_row(false, dark))
+    let sel_st = v.style(style_row(true, dark))
+    v.scroll("ws_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ws_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            for i in 0u64..items.len() {
+                let w = items[i]
+                let st = if i == sel { sel_st } else { row_st }
+                v.row_at("ws", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                    v.on_click(Msg.ActivateRow { index: i })
+                    v.row("wsl", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        draw_icon_tile(mut v, "ic", "macwindow.on.rectangle", core.IconTint.Graphite)
+                        v.col("wst", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                            v.text("t", w.window_title, title_st)
+                            v.text("s", w.app_name, trail_st)
+                        }
+                    }
+                    v.text("r", "Window #${w.window_index}", trail_st)
+                }
+            }
+        }
+    }
+}
+
+/// Menu Bar Search screen.
+pub fn draw_menu_search_screen(
+    mut v: ui.View<Msg>,
+    s: BloodcastApp,
+    dark: bool,
+    title_st: ui.StyleId,
+    sub_st: ui.StyleId,
+    trail_st: ui.StyleId,
+) {
+    let items = filtered_menu_items(s)
+    if items.is_empty() {
+        v.text("empty_ms", "No menu items loaded for ${s.frontmost_app}. Grant Accessibility permission and click Refresh.", sub_st)
+        return
+    }
+    let sel = s.palette.clamped_selection(items.len())
+    let row_st = v.style(style_row(false, dark))
+    let sel_st = v.style(style_row(true, dark))
+    v.scroll("ms_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ms_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            for i in 0u64..items.len() {
+                let mp = items[i]
+                let st = if i == sel { sel_st } else { row_st }
+                v.row_at("ms", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                    v.on_click(Msg.ActivateRow { index: i })
+                    v.text("t", mp, title_st)
+                    v.text("a", s.frontmost_app, trail_st)
+                }
+            }
+        }
+    }
+}
+
+/// App Uninstaller inspection screen.
+pub fn draw_uninstall_screen(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.col("un_root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        v.text("un_h", "Uninstall ${s.uninstall_app_name}", v.style(style_heading(dark)))
+        v.text("un_sub", "Found ${s.uninstall_paths.len()} bundle & ~/Library leftover path(s) to move to Trash:", sub_st)
+        v.scroll("un_sc", ui.Box { w: .Fill, h: .Fill, style: v.style(style_card(dark)) }) { mut v =>
+            v.col("un_list", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                for i in 0u64..s.uninstall_paths.len() {
+                    v.text("up_${i}", s.uninstall_paths[i], title_st)
+                }
+            }
+        }
+        v.row("un_acts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            v.button_styled("un_can", "Cancel", v.style(style_secondary_btn(dark)), Msg.BackOrClear)
+            v.button_styled("un_go", "Move All to Trash", v.style(style_destructive_btn()), Msg.TriggerUninstallTrash)
+        }
+    }
+}
+
+pub fn draw_inline_settings_redirect(mut v: ui.View<Msg>, _s: BloodcastApp, dark: bool, _title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.col("set_red", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+        v.text("sr_t", "Bloodcast Settings opens in its dedicated window.", sub_st)
+        v.button_styled("sr_btn", "Open Settings Window", v.style(style_primary_btn()), Msg.OpenSettingsWin { tab: SettingsTab.General })
+    }
+}
+
+pub fn draw_about_screen(mut v: ui.View<Msg>, dark: bool, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.col("about_root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.row("ab_hdr", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+            draw_icon_tile(mut v, "ab_ic", "drop.fill", core.IconTint.Red)
+            v.col("ab_t", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("ab_n", "Bloodcast v${core.version()}", v.style(style_heading(dark)))
+                v.text("ab_s", "Native macOS Raycast alternative built in Blood", sub_st)
+            }
+        }
+        v.col("ab_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: v.style(style_card(dark)) }) { mut v =>
+            v.text("k1", "Option + Space  —  Summon / Hide floating Bloodcast panel", title_st)
+            v.text("k2", "Tab             —  Ring: Launcher -> Quick AI -> Clipboard", title_st)
+            v.text("k3", "Cmd + K         —  Open searchable Actions menu", title_st)
+            v.text("k4", "Cmd + 1..9      —  Launch Favorites slot immediately", title_st)
+            v.text("k5", "Cmd + ,         —  Open dedicated Bloodcast Settings window", title_st)
+            v.text("k6", "Esc             —  Clear query -> Pop screen -> Hide panel", title_st)
+        }
+    }
+}
+
+priv fn preview_line(s: str, max_bytes: u64) -> str {
+    let one = s.replace("\n", " ").replace("\r", " ").trim()
+    if one.len() <= max_bytes {
+        return one
+    }
+    let cut = one.floor_char_boundary(max_bytes)
+    let head: view str = one[0u64..cut]
+    "${head}..."
+}

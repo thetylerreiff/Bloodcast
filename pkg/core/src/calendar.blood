@@ -1,0 +1,94 @@
+namespace core;
+
+/// An upcoming calendar event or meeting.
+@derive(std.Json, Eq)
+pub struct CalendarEvent {
+    pub id: str
+    pub title: str
+    pub calendar_name: str
+    pub start_label: str
+    pub end_label: str
+    pub location: str
+    pub meeting_url: str
+    pub notes: str
+    pub is_all_day: bool
+}
+
+/// Extract a video conference URL (Zoom, Google Meet, Teams, Webex, FaceTime) from text.
+pub fn extract_meeting_url(text: str) -> str {
+    let tokens = text.split(" ")
+    for tok in tokens {
+        let cleaned = tok.trim()
+        let lines = cleaned.lines()
+        for piece in lines {
+            let p = piece.trim()
+            if p.starts_with("https://") || p.starts_with("http://") {
+                let low = ascii_fold(p)
+                if low.contains("zoom.us/")
+                    || low.contains("meet.google.com/")
+                    || low.contains("teams.microsoft.com/")
+                    || low.contains("webex.com/")
+                    || low.contains("facetime.apple.com/")
+                    || low.contains("whereby.com/")
+                    || low.contains("around.co/")
+                    || low.contains("app.gather.town/")
+                    || low.contains("discord.gg/")
+                {
+                    return p
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// In-memory schedule cache populated from macOS Calendar or manual events.
+@derive(std.Json)
+pub struct CalendarStore {
+    pub events: Vec<CalendarEvent>
+}
+
+pub fn CalendarStore.new() -> CalendarStore {
+    CalendarStore { events: [] }
+}
+
+pub fn CalendarStore.next_meeting(store: CalendarStore) -> Option<CalendarEvent> {
+    for ev in store.events {
+        if !ev.meeting_url.is_empty() {
+            return .Some(clone_event(ev))
+        }
+    }
+    if !store.events.is_empty() {
+        return .Some(clone_event(store.events[0u64]))
+    }
+    .None
+}
+
+pub fn CalendarStore.search(store: CalendarStore, query: str) -> Vec<CalendarEvent> {
+    let q = query.trim()
+    let out: Vec<CalendarEvent> = []
+    for ev in store.events {
+        if q.is_empty()
+            || fuzzy_match(q, ev.title).is_some()
+            || fuzzy_match(q, ev.calendar_name).is_some()
+            || fuzzy_match(q, ev.location).is_some()
+        {
+            out.push(clone_event(ev))
+        }
+    }
+    out
+}
+
+priv fn clone_event(ev: CalendarEvent) -> CalendarEvent {
+    CalendarEvent {
+        id: ev.id.clone()
+        title: ev.title.clone()
+        calendar_name: ev.calendar_name.clone()
+        start_label: ev.start_label.clone()
+        end_label: ev.end_label.clone()
+        location: ev.location.clone()
+        meeting_url: ev.meeting_url.clone()
+        notes: ev.notes.clone()
+        is_all_day: ev.is_all_day
+    }
+}

@@ -1,0 +1,122 @@
+namespace core;
+
+/// Five-tier fuzzy match quality ranking.
+@derive(Copy, Eq)
+pub enum MatchTier {
+    Exact
+    Prefix
+    WordStart
+    Substring
+    Subsequence
+}
+
+/// Geometry and score of a fuzzy match.
+@derive(Copy, Eq)
+pub struct FuzzyResult {
+    pub tier: MatchTier
+    pub offset: u64
+    pub score: i64
+}
+
+pub fn ascii_fold(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn is_alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn is_word_start(folded: str, idx: u64) -> bool {
+    if idx == 0u64 {
+        return true
+    }
+    !is_alnum(folded.byte(idx - 1u64))
+}
+
+priv fn subsequence_score(q: str, c: str) -> Option<i64> {
+    let qi: u64 = 0
+    let ci: u64 = 0
+    let score: i64 = 0
+    let run: i64 = 0
+    let prev: i64 = -2
+    while ci < c.len() && qi < q.len() {
+        let ch = c.byte(ci)
+        if ch == q.byte(qi) {
+            let bonus: i64 = 1
+            if ci.to_i64() == prev + 1 {
+                run += 1
+                bonus += run * 3
+            } else {
+                run = 0
+            }
+            if ci == 0u64 {
+                bonus += 12
+            } else if !is_alnum(c.byte(ci - 1u64)) {
+                bonus += 8
+            }
+            score += bonus
+            prev = ci.to_i64()
+            qi += 1u64
+        }
+        ci += 1u64
+    }
+    if qi != q.len() {
+        return .None
+    }
+    .Some(score)
+}
+
+/// Match `raw_query` against `raw_candidate` using Bloodcast's 5-tier fuzzy matcher.
+pub fn fuzzy_match(raw_query: str, raw_candidate: str) -> Option<FuzzyResult> {
+    let q = ascii_fold(raw_query.trim())
+    let c = ascii_fold(raw_candidate)
+    if q.is_empty() {
+        return .Some(FuzzyResult { tier: MatchTier.Exact, offset: 0u64, score: 100_000 })
+    }
+    if c == q {
+        return .Some(FuzzyResult { tier: MatchTier.Exact, offset: 0u64, score: 100_000 })
+    }
+    if c.starts_with(q) {
+        return .Some(FuzzyResult {
+            tier: MatchTier.Prefix
+            offset: 0u64
+            score: 90_000 - c.len().to_i64()
+        })
+    }
+    let found: Option<u64> = try {
+        .Some(c.find(q)?)
+    } catch {
+        NotFound => .None
+    }
+    if found is .Some(at) {
+        if is_word_start(c, at) {
+            return .Some(FuzzyResult {
+                tier: MatchTier.WordStart
+                offset: at
+                score: 80_000 - c.len().to_i64()
+            })
+        }
+        return .Some(FuzzyResult {
+            tier: MatchTier.Substring
+            offset: at
+            score: 70_000 - c.len().to_i64()
+        })
+    }
+    let .Some(spread) = subsequence_score(q, c) else {
+        return .None
+    }
+    .Some(FuzzyResult {
+        tier: MatchTier.Subsequence
+        offset: 0u64
+        score: spread
+    })
+}

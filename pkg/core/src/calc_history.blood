@@ -1,0 +1,211 @@
+namespace core;
+
+/// One recorded calculation in Calculator History.
+@derive(std.Json, Eq)
+pub struct CalcHistoryItem {
+    pub id: u64
+    pub expression: str
+    pub result: str
+    pub source_badge: str
+    pub target_badge: str
+}
+
+@derive(std.Json)
+pub struct CalcHistoryStore {
+    pub items: Vec<CalcHistoryItem>
+    pub next_id: u64
+    pub max_items: u64
+}
+
+pub fn CalcHistoryStore.new() -> CalcHistoryStore {
+    CalcHistoryStore {
+        items: []
+        next_id: 1u64
+        max_items: 100u64
+    }
+}
+
+/// Input record for adding a new calculation to history.
+pub struct CalcHistoryInput {
+    pub expression: str
+    pub result: str
+    pub source_badge: str
+    pub target_badge: str
+}
+
+pub fn CalcHistoryStore.record(mut store: CalcHistoryStore, input: CalcHistoryInput) -> u64 {
+    let expr = input.expression.trim()
+    if expr.is_empty() || input.result.is_empty() {
+        return 0u64
+    }
+    let id = store.next_id
+    store.next_id += 1u64
+    let next_list: Vec<CalcHistoryItem> = []
+    next_list.push(CalcHistoryItem {
+        id: id
+        expression: expr.clone()
+        result: input.result.clone()
+        source_badge: input.source_badge.clone()
+        target_badge: input.target_badge.clone()
+    })
+    for existing in store.items {
+        if existing.expression != expr && next_list.len() < store.max_items {
+            next_list.push(clone_calc_item(existing))
+        }
+    }
+    store.items = move next_list
+    id
+}
+
+pub fn CalcHistoryStore.search(store: CalcHistoryStore, query: str) -> Vec<CalcHistoryItem> {
+    let q = query.trim()
+    let out: Vec<CalcHistoryItem> = []
+    for item in store.items {
+        if q.is_empty() || fuzzy_match(q, item.expression).is_some() || fuzzy_match(q, item.result).is_some() {
+            out.push(clone_calc_item(item))
+        }
+    }
+    out
+}
+
+pub fn save_calc_history(store: CalcHistoryStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_calc_history(path: str) -> CalcHistoryStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return CalcHistoryStore.new()
+        std.Malformed { .. } => return CalcHistoryStore.new()
+    }
+    try {
+        std.json.decode<CalcHistoryStore>(text)?
+    } catch {
+        std.json.Bad { .. } => CalcHistoryStore.new()
+    }
+}
+
+priv fn clone_calc_item(c: CalcHistoryItem) -> CalcHistoryItem {
+    CalcHistoryItem {
+        id: c.id
+        expression: c.expression.clone()
+        result: c.result.clone()
+        source_badge: c.source_badge.clone()
+        target_badge: c.target_badge.clone()
+    }
+}
+
+/// Pure inline color card parsed from `#RGB`, `#RRGGBB`, or `rgb(r, g, b)` queries.
+@derive(Eq)
+pub struct ColorPreview {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub hex_upper: str
+    pub rgb_css: str
+    pub hsl_css: str
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' {
+        .Some(b - '0')
+    } else if b >= 'a' && b <= 'f' {
+        .Some(b - 'a' + 10u8)
+    } else if b >= 'A' && b <= 'F' {
+        .Some(b - 'A' + 10u8)
+    } else {
+        .None
+    }
+}
+
+priv fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let .Some(h) = hex_val(hi) else { return .None }
+    let .Some(l) = hex_val(lo) else { return .None }
+    .Some(h * 16u8 + l)
+}
+
+priv fn byte_to_hex(v: u8) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(2u64)
+    out.push_byte(digits.byte((v >> 4u8).to_u64()))
+    out.push_byte(digits.byte((v & 15u8).to_u64()))
+    out.to_str() ?? "00"
+}
+
+priv fn make_color_preview(r: u8, g: u8, b: u8) -> ColorPreview {
+    let hex_upper = "#${byte_to_hex(r)}${byte_to_hex(g)}${byte_to_hex(b)}"
+    let rgb_css = "rgb(${r.to_u64()}, ${g.to_u64()}, ${b.to_u64()})"
+    let rf = r.to_f64() / 255.0
+    let gf = g.to_f64() / 255.0
+    let bf = b.to_f64() / 255.0
+    let cmax = if rf >= gf && rf >= bf { rf } else if gf >= bf { gf } else { bf }
+    let cmin = if rf <= gf && rf <= bf { rf } else if gf <= bf { gf } else { bf }
+    let delta = cmax - cmin
+    let l = (cmax + cmin) / 2.0
+    let s = if delta == 0.0 {
+        0.0
+    } else {
+        let denom = 1.0 - (if 2.0 * l - 1.0 < 0.0 { -(2.0 * l - 1.0) } else { 2.0 * l - 1.0 })
+        if denom <= 0.0 { 0.0 } else { delta / denom }
+    }
+    let h_raw = if delta == 0.0 {
+        0.0
+    } else if cmax == rf {
+        60.0 * ((gf - bf) / delta)
+    } else if cmax == gf {
+        60.0 * (((bf - rf) / delta) + 2.0)
+    } else {
+        60.0 * (((rf - gf) / delta) + 4.0)
+    }
+    let h = if h_raw < 0.0 { h_raw + 360.0 } else { h_raw }
+    let hi = (h + 0.5).to_i64()
+    let si = (s * 100.0 + 0.5).to_i64()
+    let li = (l * 100.0 + 0.5).to_i64()
+    let hsl_css = "hsl(${hi}, ${si}%, ${li}%)"
+    ColorPreview {
+        r: r
+        g: g
+        b: b
+        hex_upper: move hex_upper
+        rgb_css: move rgb_css
+        hsl_css: move hsl_css
+    }
+}
+
+/// Detect and parse `#RGB`, `#RRGGBB`, or `rgb(r, g, b)` queries into a live Color Card.
+pub fn parse_color_query(query: str) -> Option<ColorPreview> {
+    let t = query.trim()
+    if t.starts_with("#") {
+        if t.len() == 4u64 {
+            let .Some(r0) = hex_val(t.byte(1u64)) else { return .None }
+            let .Some(g0) = hex_val(t.byte(2u64)) else { return .None }
+            let .Some(b0) = hex_val(t.byte(3u64)) else { return .None }
+            return .Some(make_color_preview(r0 * 17u8, g0 * 17u8, b0 * 17u8))
+        }
+        if t.len() == 7u64 {
+            let .Some(r) = hex_byte(t.byte(1u64), t.byte(2u64)) else { return .None }
+            let .Some(g) = hex_byte(t.byte(3u64), t.byte(4u64)) else { return .None }
+            let .Some(b) = hex_byte(t.byte(5u64), t.byte(6u64)) else { return .None }
+            return .Some(make_color_preview(r, g, b))
+        }
+        return .None
+    }
+    let low = ascii_fold(t)
+    if low.starts_with("rgb(") && low.ends_with(")") && low.len() > 5u64 {
+        let inner_view: view str = low[4u64..(low.len() - 1u64)]
+        let parts = inner_view.to_owned().split(",")
+        if parts.len() != 3u64 {
+            return .None
+        }
+        let rv = try { std.num.parse_u64(parts[0u64].trim())? } catch { std.Malformed { .. } => return .None, std.Overflow => return .None }
+        let gv = try { std.num.parse_u64(parts[1u64].trim())? } catch { std.Malformed { .. } => return .None, std.Overflow => return .None }
+        let bv = try { std.num.parse_u64(parts[2u64].trim())? } catch { std.Malformed { .. } => return .None, std.Overflow => return .None }
+        if rv > 255u64 || gv > 255u64 || bv > 255u64 {
+            return .None
+        }
+        return .Some(make_color_preview(rv.to_u8(), gv.to_u8(), bv.to_u8()))
+    }
+    .None
+}

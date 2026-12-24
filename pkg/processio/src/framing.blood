@@ -1,0 +1,93 @@
+namespace processio;
+
+/// Maximum default frame payload (4 MiB).
+pub const DEFAULT_MAX_FRAME: u64 = 4_194_304
+
+/// Errors raised while encoding or decoding length-prefixed frames.
+@derive(Copy, Eq)
+pub enum FrameError {
+    PayloadTooLarge { size: u64, maximum: u64 }
+    ZeroLength
+    Truncated { need: u64, have: u64 }
+    InvalidJson
+}
+
+/// One decoded raw frame and how many total bytes (header + payload) it consumed.
+pub struct DecodedFrame {
+    pub payload: Vec<u8>
+    pub consumed: u64
+}
+
+/// Encode raw payload bytes with a 4-byte little-endian length prefix.
+pub fn encode_bytes(payload: [u8], maximum: u64) -> Vec<u8> fails { FrameError } {
+    let n = payload.len()
+    if n == 0u64 {
+        fail FrameError.ZeroLength
+    }
+    if n > maximum {
+        fail FrameError.PayloadTooLarge { size: n, maximum: maximum }
+    }
+    let out = std.bytes.Bytes.with_capacity(n + 4u64)
+    out.push_u32_le(n.to_u32())
+    out.push_bytes(payload)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Encode any JSON-serializable value into a length-prefixed wire frame.
+pub fn encode_json<T: std.Json>(value: T, maximum: u64) -> Vec<u8> fails { FrameError } {
+    let text = std.json.encode(value)
+    let raw = std.bytes.of_str(text)
+    encode_bytes(raw.view_of(), maximum)?
+}
+
+/// Decode one length-prefixed frame starting at `offset` in `buf`.
+/// Returns `.None` at a clean end-of-stream (`offset == buf.len()`).
+pub fn decode_bytes(buf: [u8], offset: u64, maximum: u64) -> Option<DecodedFrame> fails { FrameError } {
+    if offset >= buf.len() {
+        return .None
+    }
+    let avail = buf.len() - offset
+    if avail < 4u64 {
+        fail FrameError.Truncated { need: 4u64, have: avail }
+    }
+    let b0 = buf[offset].to_u64()
+    let b1 = buf[offset + 1u64].to_u64()
+    let b2 = buf[offset + 2u64].to_u64()
+    let b3 = buf[offset + 3u64].to_u64()
+    let payload_len = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64)
+    if payload_len == 0u64 {
+        fail FrameError.ZeroLength
+    }
+    if payload_len > maximum {
+        fail FrameError.PayloadTooLarge { size: payload_len, maximum: maximum }
+    }
+    let total = 4u64 + payload_len
+    if avail < total {
+        fail FrameError.Truncated { need: total, have: avail }
+    }
+    let out = std.bytes.Bytes.with_capacity(payload_len)
+    out.push_bytes(buf[(offset + 4u64)..(offset + total)])
+    .Some(DecodedFrame {
+        payload: std.bytes.Bytes.into_vec(move out)
+        consumed: total
+    })
+}
+
+/// Decode one JSON-typed value from a length-prefixed wire buffer at `offset`.
+/// Returns `(value, next_offset)` or `.None` at clean EOF.
+pub fn decode_json<T: std.Json>(buf: [u8], offset: u64, maximum: u64) -> Option<(T, u64)> fails { FrameError } {
+    let .Some(frame) = decode_bytes(buf, offset, maximum)? else {
+        return .None
+    }
+    let text = try {
+        std.text.from_utf8_slice(frame.payload.view_of())?
+    } catch {
+        std.Malformed { .. } => fail FrameError.InvalidJson
+    }
+    let value = try {
+        std.json.decode<T>(text)?
+    } catch {
+        std.json.Bad { .. } => fail FrameError.InvalidJson
+    }
+    .Some((move value, offset + frame.consumed))
+}

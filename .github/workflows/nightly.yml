@@ -1,0 +1,95 @@
+name: Nightly
+
+# Rolling nightly prerelease from main whenever main has new commits since the last nightly.
+on:
+  schedule:
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: release-bloodcast
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  BLOOD_VERSION: "0.0.19"
+
+jobs:
+  changed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        run: |
+          last="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/tags/nightly | cut -f1)"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || "$last" != "$GITHUB_SHA" ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  nightly:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 35
+    environment:
+      name: nightly
+      url: https://github.com/${{ github.repository }}/releases/tag/nightly
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Blood toolchain & packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.blood
+            .blood/pkgs
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.lock') }}
+          restore-keys: |
+            blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}-
+
+      - name: Install Blood toolchain
+        run: scripts/install-blood.sh
+
+      - name: Verify check, lint, and tests before nightly
+        run: |
+          blood pkg fetch
+          blood load .
+          blood check
+          blood lint app/src pkg/calc/src pkg/fileindex/src pkg/processio/src pkg/core/src
+          blood test
+
+      - name: Configure Apple signing & notarization
+        run: scripts/ci-signing.sh
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+
+      - name: Build, notarize, and publish nightly release
+        id: publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/release.sh nightly
+        env:
+          BLOODCAST_BUILD: ${{ github.run_number }}
+          GH_TOKEN: ${{ github.token }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ steps.publish.outputs.dmg_path }}
+            ${{ steps.publish.outputs.zip_path }}

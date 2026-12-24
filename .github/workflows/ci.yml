@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.19"
+
+jobs:
+  check-and-bundle:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Blood toolchain & packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.blood
+            .blood/pkgs
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}-${{ hashFiles('package.lock') }}
+          restore-keys: |
+            blood-${{ runner.os }}-${{ runner.arch }}-${{ env.BLOOD_VERSION }}-
+
+      - name: Install Blood toolchain
+        run: scripts/install-blood.sh
+
+      - name: Check, lint, and test workspace
+        run: |
+          blood pkg fetch
+          blood load .
+          blood check
+          blood lint app/src pkg/calc/src pkg/fileindex/src pkg/processio/src pkg/core/src
+          blood test
+
+      - name: Bundle Bloodcast.app & Bloodcast.dmg (ad-hoc)
+        run: |
+          scripts/bundle.sh release
+          scripts/dmg.sh build/release/Bloodcast.app build/release/Bloodcast.dmg
+
+      - name: Upload preview DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bloodcast-macOS-arm64
+          path: build/release/Bloodcast.dmg
+          retention-days: 7

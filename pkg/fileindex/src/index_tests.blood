@@ -1,0 +1,58 @@
+namespace fileindex;
+
+test "ignore list excludes default build dirs and globs" {
+    let ig = IgnoreList.defaults("/Users/alice")
+    assert ig.excludes("node_modules", "/Users/alice/app/node_modules")
+    assert ig.excludes(".git", "/Users/alice/app/.git")
+    assert ig.excludes("My.photoslibrary", "/Users/alice/Pictures/My.photoslibrary")
+    assert ig.excludes("Caches", "/Users/alice/Library/Caches")
+    assert !ig.excludes("main.blood", "/Users/alice/app/src/main.blood")
+}
+
+test "file filter classifies extensions and folders" {
+    assert filter_accepts(FileFilter.Folders, "Documents", true)
+    assert !filter_accepts(FileFilter.Folders, "notes.md", false)
+    assert filter_accepts(FileFilter.Documents, "notes.md", false)
+    assert filter_accepts(FileFilter.Images, "icon.PNG", false)
+    assert filter_accepts(FileFilter.Archives, "release.tar.gz", false)
+    assert !filter_accepts(FileFilter.Images, "notes.md", false)
+}
+
+test "bitmask scoring ranks exact and prefix matches first" {
+    let idx = FileIndex.new()
+    idx.add("/work/my_readme_backup.md", "my_readme_backup.md", false, 0i8)
+    idx.add("/work/README.md", "README.md", false, 0i8)
+    idx.add("/work/readme", "readme", false, 0i8)
+    idx.add("/work/other.txt", "other.txt", false, 0i8)
+
+    let results = idx.search("readme", FileFilter.All, 10u64)
+    assert results.len() == 3u64
+    assert results[0u64].name == "readme"
+    assert results[1u64].name == "README.md"
+    assert results[2u64].name == "my_readme_backup.md"
+}
+
+test "crawl_dir indexes MemFs tree while honoring ignore list" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/alice/dev/node_modules")?
+        std.sys.Fs.make_dir_all("/home/alice/dev/src")?
+        std.sys.write_text("/home/alice/dev/src/launcher.blood", "namespace app;")?
+        std.sys.write_text("/home/alice/dev/node_modules/junk.js", "ignored")?
+        std.sys.write_text("/home/alice/dev/photo.png", "png")?
+
+        let ig = IgnoreList.defaults("/home/alice")
+        let idx = FileIndex.new()
+        crawl_dir(mut idx, "/home/alice/dev", ig, 4u64)
+
+        let all = idx.search("launcher", FileFilter.Documents, 10u64)
+        assert all.len() == 1u64
+        assert all[0u64].name == "launcher.blood"
+
+        let junk = idx.search("junk", FileFilter.All, 10u64)
+        assert junk.is_empty()
+
+        let imgs = idx.search("", FileFilter.Images, 10u64)
+        assert imgs.len() == 1u64
+        assert imgs[0u64].name == "photo.png"
+    }
+}

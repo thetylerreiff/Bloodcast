@@ -1,0 +1,228 @@
+namespace core;
+
+/// Active screen inside Bloodcast's command palette.
+@derive(Copy, Eq)
+pub enum PaletteMode {
+    Launcher
+    Clipboard
+    CalculatorHistory
+    Emoji
+    FileSearch
+    Snippets
+    SnippetEditor
+    Quicklinks
+    QuicklinkEditor
+    Notes
+    NoteEditor
+    Schedule
+    Dictionary
+    CustomCommands
+    CustomCommandEditor
+    QuickAI
+    WindowSwitcher
+    MenuSearch
+    Uninstall
+    CommandOutput
+    Settings
+    About
+}
+
+pub fn palette_mode_title(m: PaletteMode) -> str {
+    match m {
+        PaletteMode.Launcher => "Bloodcast"
+        PaletteMode.Clipboard => "Clipboard History"
+        PaletteMode.CalculatorHistory => "Calculator History"
+        PaletteMode.Emoji => "Emoji & Symbols"
+        PaletteMode.FileSearch => "Search Files"
+        PaletteMode.Snippets => "Snippets"
+        PaletteMode.SnippetEditor => "Snippet Editor"
+        PaletteMode.Quicklinks => "Quicklinks"
+        PaletteMode.QuicklinkEditor => "Quicklink Editor"
+        PaletteMode.Notes => "Notes"
+        PaletteMode.NoteEditor => "Note Editor"
+        PaletteMode.Schedule => "My Schedule"
+        PaletteMode.Dictionary => "Dictionary"
+        PaletteMode.CustomCommands => "Custom Commands"
+        PaletteMode.CustomCommandEditor => "Custom Command Editor"
+        PaletteMode.QuickAI => "Quick AI"
+        PaletteMode.WindowSwitcher => "Switch Windows"
+        PaletteMode.MenuSearch => "Search Menu Bar Items"
+        PaletteMode.Uninstall => "Uninstall Application"
+        PaletteMode.CommandOutput => "Command Output"
+        PaletteMode.Settings => "Bloodcast Settings"
+        PaletteMode.About => "About Bloodcast"
+    }
+}
+
+pub fn palette_mode_placeholder(m: PaletteMode) -> str {
+    match m {
+        PaletteMode.Launcher => "Search for apps and commands..."
+        PaletteMode.Clipboard => "Search clipboard history..."
+        PaletteMode.CalculatorHistory => "Search calculator history..."
+        PaletteMode.Emoji => "Search emoji & symbols..."
+        PaletteMode.FileSearch => "Search files and folders..."
+        PaletteMode.Snippets => "Search snippets..."
+        PaletteMode.SnippetEditor => "Edit snippet fields below..."
+        PaletteMode.Quicklinks => "Search quicklinks..."
+        PaletteMode.QuicklinkEditor => "Edit quicklink fields below..."
+        PaletteMode.Notes => "Search notes..."
+        PaletteMode.NoteEditor => "Edit note below..."
+        PaletteMode.Schedule => "Search upcoming events..."
+        PaletteMode.Dictionary => "Type a word to define and press Enter..."
+        PaletteMode.CustomCommands => "Search custom commands..."
+        PaletteMode.CustomCommandEditor => "Edit custom command below..."
+        PaletteMode.QuickAI => "Ask Bloodcast AI anything and press Enter..."
+        PaletteMode.WindowSwitcher => "Search open windows..."
+        PaletteMode.MenuSearch => "Search frontmost app menu bar..."
+        PaletteMode.Uninstall => "Review files to move to Trash..."
+        PaletteMode.CommandOutput => "Filter command output..."
+        PaletteMode.Settings => "Filter settings..."
+        PaletteMode.About => "Bloodcast — Native Blood macOS Launcher"
+    }
+}
+
+pub fn palette_mode_hides_search(m: PaletteMode) -> bool {
+    match m {
+        PaletteMode.SnippetEditor
+        | PaletteMode.QuicklinkEditor
+        | PaletteMode.NoteEditor
+        | PaletteMode.CustomCommandEditor
+        | PaletteMode.Uninstall
+        | PaletteMode.About => true
+        _ => false
+    }
+}
+
+/// Snapshot pushed onto the back-stack so Esc returns seamlessly.
+pub struct PaletteFrame {
+    pub mode: PaletteMode
+    pub query: str
+    pub selection: u64
+}
+
+/// Navigation and input state for the command palette (mirrors `PaletteState.swift`).
+pub struct PaletteState {
+    pub mode: PaletteMode
+    pub query: str
+    pub selection: u64
+    pub query_generation: u64
+    pub back_stack: Vec<PaletteFrame>
+    pub status_message: str
+}
+
+pub fn PaletteState.new() -> PaletteState {
+    PaletteState {
+        mode: PaletteMode.Launcher
+        query: ""
+        selection: 0u64
+        query_generation: 0u64
+        back_stack: []
+        status_message: ""
+    }
+}
+
+pub fn PaletteState.can_go_back(st: PaletteState) -> bool {
+    !st.back_stack.is_empty()
+}
+
+pub fn PaletteState.set_query(mut st: PaletteState, next: str) {
+    if st.query != next {
+        st.query = next.clone()
+        st.query_generation += 1u64
+        st.selection = 0u64
+    }
+}
+
+pub fn PaletteState.collapse_query_line_breaks(mut st: PaletteState) -> bool {
+    if !st.query.contains("\n") && !st.query.contains("\r") {
+        return false
+    }
+    let out = std.bytes.Bytes.with_capacity(st.query.len())
+    let prev_space = false
+    for i in 0u64..st.query.len() {
+        let b = st.query.byte(i)
+        if b == '\n' || b == '\r' {
+            if !prev_space {
+                out.push_byte(' ')
+                prev_space = true
+            }
+        } else {
+            out.push_byte(b)
+            prev_space = b == ' '
+        }
+    }
+    st.query = out.to_str() ?? ""
+    st.query_generation += 1u64
+    true
+}
+
+pub fn PaletteState.clamped_selection(st: PaletteState, row_count: u64) -> u64 {
+    if row_count == 0u64 {
+        0u64
+    } else if st.selection >= row_count {
+        row_count - 1u64
+    } else {
+        st.selection
+    }
+}
+
+pub fn PaletteState.move_selection(mut st: PaletteState, delta: i64, row_count: u64) {
+    if row_count == 0u64 {
+        st.selection = 0u64
+        return
+    }
+    let cur = st.clamped_selection(row_count).to_i64()
+    let next = cur + delta
+    if next < 0 {
+        st.selection = row_count - 1u64
+    } else if next.to_u64() >= row_count {
+        st.selection = 0u64
+    } else {
+        st.selection = next.to_u64()
+    }
+}
+
+pub fn PaletteState.push(mut st: PaletteState, next_mode: PaletteMode) {
+    st.back_stack.push(PaletteFrame {
+        mode: st.mode
+        query: st.query.clone()
+        selection: st.selection
+    })
+    st.mode = next_mode
+    st.query = ""
+    st.selection = 0u64
+    st.status_message = ""
+}
+
+pub fn PaletteState.push_with_query(mut st: PaletteState, next_mode: PaletteMode, initial_query: str) {
+    st.back_stack.push(PaletteFrame {
+        mode: st.mode
+        query: st.query.clone()
+        selection: st.selection
+    })
+    st.mode = next_mode
+    st.query = initial_query.clone()
+    st.selection = 0u64
+    st.status_message = ""
+}
+
+pub fn PaletteState.pop(mut st: PaletteState) -> bool {
+    let frame = try {
+        st.back_stack.pop()?
+    } catch {
+        NotFound => return false
+    }
+    st.mode = frame.mode
+    st.query = frame.query
+    st.selection = frame.selection
+    st.status_message = ""
+    true
+}
+
+pub fn PaletteState.return_to_launcher(mut st: PaletteState) {
+    st.back_stack.clear()
+    st.mode = PaletteMode.Launcher
+    st.query = ""
+    st.selection = 0u64
+    st.status_message = ""
+}

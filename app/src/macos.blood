@@ -1,0 +1,672 @@
+namespace app;
+
+/// Result of running a macOS shell/AppleScript/HTTP helper command.
+pub struct CmdResult {
+    pub ok: bool
+    pub output: str
+}
+
+/// JSON payload types for OpenAI-compatible & Anthropic AI requests.
+@derive(std.Json)
+priv struct OpenAiMsg {
+    pub role: str
+    pub content: str
+}
+
+@derive(std.Json)
+priv struct OpenAiReq {
+    pub model: str
+    pub messages: Vec<OpenAiMsg>
+}
+
+@derive(std.Json)
+priv struct AnthropicReq {
+    pub model: str
+    pub max_tokens: u64
+    pub system: str
+    pub messages: Vec<OpenAiMsg>
+}
+
+priv fn escape_applescript_str(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+/// Run an external process and capture stdout (or stderr on failure).
+pub fn run_cmd_capture(program: str, move args: Vec<str>, timeout_ns: u64) -> CmdResult needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: program.clone()
+        args: move args
+        cwd: ""
+        stdout: std.sys.Stream.Capture
+        stderr: std.sys.Stream.Capture
+        timeout_ns: timeout_ns
+    }
+    try {
+        let out = std.sys.run_bytes(cmd, 262_144u64)?
+        let stdout_opt: Option<str> = try { .Some(std.text.from_utf8(out.stdout)?) } catch { std.Malformed { .. } => .None }
+        let stderr_opt: Option<str> = try { .Some(std.text.from_utf8(out.stderr)?) } catch { std.Malformed { .. } => .None }
+        let stdout_s = stdout_opt ?? ""
+        let stderr_s = stderr_opt ?? ""
+        let ok = match out.status {
+            std.sys.Exit.Code { code: 0u8 } => true
+            _ => false
+        }
+        let combined = if !stdout_s.trim().is_empty() {
+            stdout_s.trim()
+        } else {
+            stderr_s.trim()
+        }
+        CmdResult { ok: ok, output: move combined }
+    } catch {
+        std.sys.IoError { .. } => CmdResult { ok: false, output: "Failed to execute $program" }
+    }
+}
+
+priv fn run_osascript(script: str, timeout_ns: u64) -> CmdResult needs { std.sys.Process } {
+    run_cmd_capture("/usr/bin/osascript", ["-e", script.clone()], timeout_ns)
+}
+
+pub fn open_macos_target(target: str) -> bool needs { std.sys.Process } {
+    run_cmd_capture("/usr/bin/open", [target.clone()], 5_000_000_000u64).ok
+}
+
+pub fn reveal_macos_file(path: str) -> bool needs { std.sys.Process } {
+    run_cmd_capture("/usr/bin/open", ["-R", path.clone()], 5_000_000_000u64).ok
+}
+
+pub fn move_macos_to_trash(path: str) -> bool needs { std.sys.Process } {
+    let esc = escape_applescript_str(path)
+    run_osascript("tell application \"Finder\" to delete POSIX file \"${esc}\"", 8_000_000_000u64).ok
+}
+
+pub fn copy_macos_pasteboard(text: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: "/usr/bin/pbcopy"
+        args: []
+        cwd: ""
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.Null
+        timeout_ns: 5_000_000_000u64
+    }
+    try {
+        let child = std.sys.spawn_stdin(cmd)?
+        let raw = std.bytes.of_str(text)
+        let wrote = try {
+            child.write_all(raw.view_of())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !wrote {
+            std.sys.PipeChild.abort(move child)
+            return false
+        }
+        let _ = std.sys.PipeChild.close_exit(move child)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn read_macos_pasteboard() -> Option<str> needs { std.sys.Process } {
+    let res = run_cmd_capture("/usr/bin/pbpaste", [], 1_500_000_000u64)
+    if res.ok && !res.output.is_empty() {
+        .Some(res.output)
+    } else {
+        .None
+    }
+}
+
+pub fn query_frontmost_app() -> str needs { std.sys.Process } {
+    let res = run_osascript(
+        "tell application \"System Events\" to get name of first application process whose frontmost is true",
+        1_500_000_000u64,
+    )
+    if res.ok && !res.output.is_empty() { res.output } else { "macOS" }
+}
+
+pub fn current_date_and_time() -> (str, str) needs { std.sys.Process } {
+    let res = run_cmd_capture("/bin/date", ["+%Y-%m-%d|%H:%M:%S"], 1_500_000_000u64)
+    if res.ok {
+        let parts = res.output.split("|")
+        if parts.len() == 2u64 {
+            return (parts[0u64].clone(), parts[1u64].clone())
+        }
+    }
+    ("2026-12-24", "12:00:00")
+}
+
+/// Generate a fresh lowercase UUID v4 via macOS `/usr/bin/uuidgen`.
+pub fn generate_macos_uuid() -> str needs { std.sys.Process } {
+    let res = run_cmd_capture("/usr/bin/uuidgen", [], 1_500_000_000u64)
+    if res.ok && res.output.len() == 36u64 {
+        return core.ascii_fold(res.output)
+    }
+    core.format_uuid_v4(0x5241_4e44_4f4d_3031u64, 0x424c_4f4f_4443_4153u64)
+}
+
+/// Copy `text` to the macOS pasteboard and send synthetic `Cmd+V` into the previously active app.
+pub fn copy_and_paste_macos(text: str) -> bool needs { std.sys.Process } {
+    if !copy_macos_pasteboard(text) {
+        return false
+    }
+    let script = "delay 0.08\ntell application \"System Events\" to keystroke \"v\" using command down"
+    run_osascript(script, 3_000_000_000u64).ok
+}
+
+/// Apply a saved multi-app Window Layout (activates each app and tiles its front window).
+pub fn apply_macos_window_layout(layout: core.WindowLayout, gap: i64) -> CmdResult needs { std.sys.Process } {
+    let moved: u64 = 0
+    for slot in layout.slots {
+        let esc = escape_applescript_str(slot.app_name)
+        let _ = run_osascript("tell application \"${esc}\" to activate", 3_000_000_000u64)
+        let res = execute_window_command(slot.command, slot.app_name, gap)
+        if res.ok {
+            moved += 1u64
+        }
+    }
+    CmdResult { ok: true, output: "Applied layout \"${layout.name}\" (${moved}/${layout.slots.len()} windows)" }
+}
+
+/// Enter a Workspace Room: hides non-room apps, then activates and arranges each room slot.
+pub fn enter_macos_window_room(room: core.WindowRoom, gap: i64) -> CmdResult needs { std.sys.Process } {
+    let _ = run_osascript(
+        "tell application \"System Events\" to set visible of (every process whose visible is true and background only is false and name is not \"Finder\" and name is not \"Bloodcast\" and name is not \"bloodcast\") to false",
+        4_000_000_000u64,
+    )
+    let moved: u64 = 0
+    for slot in room.slots {
+        let esc = escape_applescript_str(slot.app_name)
+        let _ = run_osascript("tell application \"${esc}\" to activate", 3_000_000_000u64)
+        let res = execute_window_command(slot.command, slot.app_name, gap)
+        if res.ok {
+            moved += 1u64
+        }
+    }
+    CmdResult { ok: true, output: "Entered room \"${room.name}\" (${moved}/${room.slots.len()} apps)" }
+}
+
+/// Execute any of the 32 macOS System Actions natively.
+pub fn execute_system_action(id: core.SystemActionID, home_dir: str) -> CmdResult needs { std.sys.Process } {
+    let t5 = 5_000_000_000u64
+    match id {
+        core.SystemActionID.LockScreen => {
+            let r = run_cmd_capture("/usr/bin/pmset", ["displaysleepnow"], t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Screen locked" } else { "Could not lock screen" } }
+        }
+        core.SystemActionID.Sleep => {
+            let r = run_cmd_capture("/usr/bin/pmset", ["sleepnow"], t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Putting Mac to sleep" } else { "Could not sleep Mac" } }
+        }
+        core.SystemActionID.SleepDisplays => {
+            let r = run_cmd_capture("/usr/bin/pmset", ["displaysleepnow"], t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Displays sleeping" } else { "Could not sleep displays" } }
+        }
+        core.SystemActionID.Restart => {
+            let r = run_osascript("tell application \"System Events\" to restart", t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Restarting Mac..." } else { r.output } }
+        }
+        core.SystemActionID.ShutDown => {
+            let r = run_osascript("tell application \"System Events\" to shut down", t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Shutting down Mac..." } else { r.output } }
+        }
+        core.SystemActionID.LogOut => {
+            let r = run_osascript("tell application \"System Events\" to log out", t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Logging out..." } else { r.output } }
+        }
+        core.SystemActionID.ShowScreenSaver => {
+            let ok = open_macos_target("/System/Library/CoreServices/ScreenSaverEngine.app")
+            CmdResult { ok: ok, output: if ok { "Screen Saver started" } else { "Could not start Screen Saver" } }
+        }
+        core.SystemActionID.PlayPause => {
+            let r = run_osascript("if application \"Spotify\" is running then\ntell application \"Spotify\" to playpause\nelse if application \"Music\" is running then\ntell application \"Music\" to playpause\nend if", t5)
+            CmdResult { ok: r.ok, output: "Toggled media playback" }
+        }
+        core.SystemActionID.NextTrack => {
+            let r = run_osascript("if application \"Spotify\" is running then\ntell application \"Spotify\" to next track\nelse if application \"Music\" is running then\ntell application \"Music\" to next track\nend if", t5)
+            CmdResult { ok: r.ok, output: "Skipped to next track" }
+        }
+        core.SystemActionID.PreviousTrack => {
+            let r = run_osascript("if application \"Spotify\" is running then\ntell application \"Spotify\" to previous track\nelse if application \"Music\" is running then\ntell application \"Music\" to previous track\nend if", t5)
+            CmdResult { ok: r.ok, output: "Returned to previous track" }
+        }
+        core.SystemActionID.ToggleMute => {
+            let cur = run_osascript("output muted of (get volume settings)", t5)
+            let is_muted = cur.output == "true"
+            let next_str = if is_muted { "false" } else { "true" }
+            let r = run_osascript("set volume output muted ${next_str}", t5)
+            CmdResult { ok: r.ok, output: if is_muted { "Output Unmuted" } else { "Output Muted" } }
+        }
+        core.SystemActionID.ToggleMicrophoneMute => {
+            let cur = run_osascript("input volume of (get volume settings)", t5)
+            let vol = try { std.num.parse_i64(cur.output)? } catch { std.Malformed { .. } => 50, std.Overflow => 50 }
+            let next_vol: i64 = if vol == 0 { 100 } else { 0 }
+            let r = run_osascript("set volume input volume ${next_vol}", t5)
+            CmdResult { ok: r.ok, output: if next_vol == 0 { "Microphone Muted" } else { "Microphone Unmuted" } }
+        }
+        core.SystemActionID.VolumeUp => step_macos_volume(true)
+        core.SystemActionID.VolumeDown => step_macos_volume(false)
+        core.SystemActionID.Volume0 => set_macos_volume(0)
+        core.SystemActionID.Volume25 => set_macos_volume(25)
+        core.SystemActionID.Volume50 => set_macos_volume(50)
+        core.SystemActionID.Volume75 => set_macos_volume(75)
+        core.SystemActionID.Volume100 => set_macos_volume(100)
+        core.SystemActionID.ShowDesktop => {
+            let r = run_osascript("tell application \"System Events\" to key code 103", t5)
+            CmdResult { ok: r.ok, output: "Show Desktop" }
+        }
+        core.SystemActionID.ToggleAppearance => {
+            let r = run_osascript("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode", t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Toggled macOS Appearance" } else { r.output } }
+        }
+        core.SystemActionID.ToggleStageManager => {
+            let cur = run_cmd_capture("/usr/bin/defaults", ["read", "com.apple.WindowManager", "GloballyEnabled"], t5)
+            let enable = cur.output != "1"
+            let next_val = if enable { "true" } else { "false" }
+            let r = run_cmd_capture("/usr/bin/defaults", ["write", "com.apple.WindowManager", "GloballyEnabled", "-bool", next_val], t5)
+            CmdResult { ok: r.ok, output: if enable { "Stage Manager Enabled" } else { "Stage Manager Disabled" } }
+        }
+        core.SystemActionID.OpenTrash => {
+            let ok = open_macos_target(std.path.join(home_dir, ".Trash"))
+            CmdResult { ok: ok, output: if ok { "Opened Trash" } else { "Could not open Trash" } }
+        }
+        core.SystemActionID.EmptyTrash => {
+            let cnt = run_osascript("tell application \"Finder\" to count items of trash", t5)
+            if cnt.ok && cnt.output == "0" {
+                return CmdResult { ok: true, output: "Trash Is Already Empty" }
+            }
+            let r = run_osascript("tell application \"Finder\" to empty trash", 10_000_000_000u64)
+            CmdResult { ok: r.ok, output: if r.ok { "Trash Emptied" } else { r.output } }
+        }
+        core.SystemActionID.EjectAllDisks => {
+            let r = run_osascript("tell application \"Finder\" to eject (every disk whose ejectable is true)", 10_000_000_000u64)
+            CmdResult { ok: r.ok, output: if r.ok { "Ejected removable disks" } else { "No ejectable disks found" } }
+        }
+        core.SystemActionID.ToggleHiddenFiles => {
+            let cur = run_cmd_capture("/usr/bin/defaults", ["read", "com.apple.finder", "AppleShowAllFiles"], t5)
+            let showing = cur.output == "1" || cur.output == "YES" || cur.output == "true"
+            let next_val = if showing { "false" } else { "true" }
+            let _ = run_cmd_capture("/usr/bin/defaults", ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", next_val], t5)
+            let _ = run_cmd_capture("/usr/bin/killall", ["Finder"], t5)
+            CmdResult { ok: true, output: if showing { "Hidden files hidden" } else { "Hidden files visible" } }
+        }
+        core.SystemActionID.HideOtherApps => {
+            let r = run_osascript("tell application \"System Events\" to set visible of (every process whose visible is true and frontmost is false and name is not \"Finder\") to false", t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Hid other applications" } else { r.output } }
+        }
+        core.SystemActionID.UnhideAllApps => {
+            let r = run_osascript("tell application \"System Events\" to set visible of (every process whose visible is false and background only is false) to true", t5)
+            CmdResult { ok: r.ok, output: if r.ok { "Unhid all applications" } else { r.output } }
+        }
+        core.SystemActionID.QuitAllApps => {
+            let r = run_osascript("tell application \"System Events\" to set appList to name of (every application process whose background only is false and name is not \"Finder\" and name is not \"bloodcast\")\nrepeat with appName in appList\ntry\ntell application appName to quit\nend try\nend repeat", 10_000_000_000u64)
+            CmdResult { ok: r.ok, output: if r.ok { "Quit open applications" } else { r.output } }
+        }
+        core.SystemActionID.DismissNotifications => {
+            let r = run_osascript("tell application \"System Events\" to tell process \"NotificationCenter\" to click every button of every window whose subrole is \"AXCloseButton\"", t5)
+            CmdResult { ok: true, output: if r.ok { "Dismissed notifications" } else { "No visible notifications" } }
+        }
+        core.SystemActionID.ToggleBluetooth => {
+            let ok = open_macos_target("x-apple.systempreferences:com.apple.BluetoothSettings")
+            CmdResult { ok: ok, output: "Opened Bluetooth Settings" }
+        }
+    }
+}
+
+priv fn step_macos_volume(up: bool) -> CmdResult needs { std.sys.Process } {
+    let cur = run_osascript("output volume of (get volume settings)", 3_000_000_000u64)
+    let vol = try { std.num.parse_i64(cur.output)? } catch { std.Malformed { .. } => 50, std.Overflow => 50 }
+    let next = core.step_volume_5pct(vol, up)
+    set_macos_volume(next)
+}
+
+priv fn set_macos_volume(pct: i64) -> CmdResult needs { std.sys.Process } {
+    let r = run_osascript("set volume output volume ${pct}", 3_000_000_000u64)
+    CmdResult { ok: r.ok, output: "Volume ${pct}%" }
+}
+
+/// Execute any of the 39 Window Management commands on the target macOS application window.
+pub fn execute_window_command(cmd: core.WindowCommandID, target_app: str, gap: i64) -> CmdResult needs { std.sys.Process } {
+    let t5 = 5_000_000_000u64
+    if cmd == core.WindowCommandID.PreviousSpace {
+        let r = run_osascript("tell application \"System Events\" to key code 123 using control down", t5)
+        return CmdResult { ok: r.ok, output: "Switched to Previous Space" }
+    }
+    if cmd == core.WindowCommandID.NextSpace {
+        let r = run_osascript("tell application \"System Events\" to key code 124 using control down", t5)
+        return CmdResult { ok: r.ok, output: "Switched to Next Space" }
+    }
+    let app_esc = escape_applescript_str(target_app)
+    if cmd == core.WindowCommandID.ToggleFullscreen {
+        let r = run_osascript("tell application \"System Events\" to tell process \"${app_esc}\" to set value of attribute \"AXFullScreen\" of front window to not (value of attribute \"AXFullScreen\" of front window)", t5)
+        return CmdResult { ok: r.ok, output: if r.ok { "Toggled Fullscreen" } else { "Grant Accessibility to resize windows" } }
+    }
+
+    // Query primary screen visible bounds + target app window frame
+    let bounds_res = run_osascript("tell application \"Finder\" to get bounds of window of desktop", t5)
+    let screen = parse_finder_desktop_bounds(bounds_res.output)
+    let win_script = "tell application \"System Events\" to tell process \"${app_esc}\"\nset p to position of front window\nset s to size of front window\nreturn (item 1 of p as text) & \",\" & (item 2 of p as text) & \",\" & (item 1 of s as text) & \",\" & (item 2 of s as text)\nend tell"
+    let cur_res = run_osascript(win_script, t5)
+    let cur = parse_window_rect(cur_res.output, screen)
+    let next = core.compute_window_frame(cmd, screen, cur, gap)
+
+    let apply_script = "tell application \"System Events\" to tell process \"${app_esc}\"\nset position of front window to {${next.x}, ${next.y}}\nset size of front window to {${next.w}, ${next.h}}\nend tell"
+    let res = run_osascript(apply_script, t5)
+    if res.ok {
+        CmdResult { ok: true, output: "Moved ${target_app} window (${next.w}x${next.h})" }
+    } else {
+        CmdResult { ok: false, output: "Enable Accessibility permission for Bloodcast to move windows" }
+    }
+}
+
+priv fn parse_finder_desktop_bounds(raw: str) -> core.WindowRect {
+    let parts = raw.split(",")
+    if parts.len() == 4u64 {
+        let x0 = try { std.num.parse_i64(parts[0u64].trim())? } catch { std.Malformed { .. } => 0, std.Overflow => 0 }
+        let y0 = try { std.num.parse_i64(parts[1u64].trim())? } catch { std.Malformed { .. } => 0, std.Overflow => 0 }
+        let x1 = try { std.num.parse_i64(parts[2u64].trim())? } catch { std.Malformed { .. } => 1440, std.Overflow => 1440 }
+        let y1 = try { std.num.parse_i64(parts[3u64].trim())? } catch { std.Malformed { .. } => 900, std.Overflow => 900 }
+        let top = if y0 < 25 { 25 } else { y0 }
+        return core.WindowRect { x: x0, y: top, w: x1 - x0, h: y1 - top }
+    }
+    core.WindowRect { x: 0, y: 25, w: 1440, h: 875 }
+}
+
+priv fn parse_window_rect(raw: str, fallback: core.WindowRect) -> core.WindowRect {
+    let parts = raw.split(",")
+    if parts.len() == 4u64 {
+        let x = try { std.num.parse_i64(parts[0u64].trim())? } catch { std.Malformed { .. } => fallback.x, std.Overflow => fallback.x }
+        let y = try { std.num.parse_i64(parts[1u64].trim())? } catch { std.Malformed { .. } => fallback.y, std.Overflow => fallback.y }
+        let w = try { std.num.parse_i64(parts[2u64].trim())? } catch { std.Malformed { .. } => 800, std.Overflow => 800 }
+        let h = try { std.num.parse_i64(parts[3u64].trim())? } catch { std.Malformed { .. } => 600, std.Overflow => 600 }
+        return core.WindowRect { x: x, y: y, w: w, h: h }
+    }
+    core.WindowRect { x: fallback.x + 120, y: fallback.y + 80, w: 960, h: 640 }
+}
+
+/// Enumerate open macOS application windows for Window Switcher.
+pub fn list_open_macos_windows() -> Vec<core.OpenWindowInfo> needs { std.sys.Process } {
+    let script = "set out to \"\"\ntell application \"System Events\"\nrepeat with p in (every application process whose background only is false)\nset pname to name of p\ntry\nset wi to 1\nrepeat with w in windows of p\nset wt to name of w\nif wt is not \"\" then\nset out to out & pname & \"\\t\" & wt & \"\\t\" & (wi as text) & linefeed\nend if\nset wi to wi + 1\nend repeat\nend try\nend repeat\nend tell\nreturn out"
+    let res = run_osascript(script, 5_000_000_000u64)
+    let out: Vec<core.OpenWindowInfo> = []
+    if !res.ok {
+        return out
+    }
+    let lines = res.output.lines()
+    for line in lines {
+        let cols = line.split("\t")
+        if cols.len() >= 2u64 {
+            let idx = if cols.len() >= 3u64 {
+                try { std.num.parse_u64(cols[2u64].trim())? } catch { std.Malformed { .. } => 1u64, std.Overflow => 1u64 }
+            } else {
+                1u64
+            }
+            out.push(core.OpenWindowInfo {
+                app_name: cols[0u64].trim()
+                window_title: cols[1u64].trim()
+                window_index: idx
+            })
+        }
+    }
+    out
+}
+
+pub fn focus_macos_window(app_name: str, window_index: u64) -> bool needs { std.sys.Process } {
+    let esc = escape_applescript_str(app_name)
+    let script = "tell application \"${esc}\" to activate\ntell application \"System Events\" to tell process \"${esc}\"\ntry\nperform action \"AXRaise\" of window ${window_index}\nend try\nend tell"
+    run_osascript(script, 4_000_000_000u64).ok
+}
+
+/// Enumerate menu bar items of `app_name` for Menu Bar Search.
+pub fn list_macos_menu_items(app_name: str) -> Vec<str> needs { std.sys.Process } {
+    let esc = escape_applescript_str(app_name)
+    let script = "set out to \"\"\ntell application \"System Events\" to tell process \"${esc}\"\ntry\nrepeat with m in menu bar items of menu bar 1\nset mname to name of m\nif mname is not \"Apple\" then\ntry\nrepeat with mi in menu items of menu 1 of m\nset iname to name of mi\nif iname is not missing value and iname is not \"\" then\nset out to out & mname & \" > \" & iname & linefeed\nend if\nend repeat\nend try\nend if\nend repeat\nend try\nend tell\nreturn out"
+    let res = run_osascript(script, 4_000_000_000u64)
+    let out: Vec<str> = []
+    if !res.ok {
+        return out
+    }
+    for line in res.output.lines() {
+        let t = line.trim()
+        if !t.is_empty() {
+            out.push(move t)
+        }
+    }
+    out
+}
+
+pub fn click_macos_menu_item(app_name: str, menu_path: str) -> bool needs { std.sys.Process } {
+    let parts = menu_path.split(" > ")
+    if parts.len() < 2u64 {
+        return false
+    }
+    let a = escape_applescript_str(app_name)
+    let m = escape_applescript_str(parts[0u64].trim())
+    let item = escape_applescript_str(parts[1u64].trim())
+    let script = "tell application \"${a}\" to activate\ntell application \"System Events\" to tell process \"${a}\" to click menu item \"${item}\" of menu 1 of menu bar item \"${m}\" of menu bar 1"
+    run_osascript(script, 4_000_000_000u64).ok
+}
+
+/// Discover installed Apple Shortcuts via `/usr/bin/shortcuts list`.
+pub fn discover_macos_shortcuts() -> Vec<str> needs { std.sys.Process } {
+    let res = run_cmd_capture("/usr/bin/shortcuts", ["list"], 3_000_000_000u64)
+    let out: Vec<str> = []
+    if !res.ok {
+        return out
+    }
+    for line in res.output.lines() {
+        let t = line.trim()
+        if !t.is_empty() {
+            out.push(move t)
+        }
+    }
+    out
+}
+
+pub fn run_macos_shortcut(name: str) -> CmdResult needs { std.sys.Process } {
+    run_cmd_capture("/usr/bin/shortcuts", ["run", name.clone()], 15_000_000_000u64)
+}
+
+/// Fetch upcoming events from Apple Calendar for the next 7 days.
+pub fn fetch_macos_calendar_events() -> Vec<core.CalendarEvent> needs { std.sys.Process } {
+    let script = "set out to \"\"\nset nowDate to current date\nset endDate to nowDate + (7 * days)\ntell application \"Calendar\"\nrepeat with c in calendars\nset cname to name of c\ntry\nset evs to (every event of c whose start date >= nowDate and start date <= endDate)\nrepeat with e in evs\nset s to summary of e\nset sd to (start date of e) as text\nset ed to (end date of e) as text\nset loc to \"\"\ntry\nset loc to location of e\nend try\nset desc to \"\"\ntry\nset desc to description of e\nend try\nif loc is missing value then set loc to \"\"\nif desc is missing value then set desc to \"\"\nset out to out & s & \"\\t\" & cname & \"\\t\" & sd & \"\\t\" & ed & \"\\t\" & loc & \"\\t\" & desc & linefeed\nend repeat\nend try\nend repeat\nend tell\nreturn out"
+    let res = run_osascript(script, 6_000_000_000u64)
+    let out: Vec<core.CalendarEvent> = []
+    if !res.ok {
+        return out
+    }
+    let idx: u64 = 1
+    for line in res.output.lines() {
+        let cols = line.split("\t")
+        if cols.len() >= 4u64 {
+            let loc = if cols.len() > 4u64 { cols[4u64].trim() } else { "" }
+            let notes = if cols.len() > 5u64 { cols[5u64].trim() } else { "" }
+            let url1 = core.extract_meeting_url(loc)
+            let meeting_url = if !url1.is_empty() { url1 } else { core.extract_meeting_url(notes) }
+            out.push(core.CalendarEvent {
+                id: "ev:${idx}"
+                title: cols[0u64].trim()
+                calendar_name: cols[1u64].trim()
+                start_label: cols[2u64].trim()
+                end_label: cols[3u64].trim()
+                location: move loc
+                meeting_url: move meeting_url
+                notes: move notes
+                is_all_day: false
+            })
+            idx += 1u64
+        }
+    }
+    out
+}
+
+/// Look up a word in Apple's native macOS Dictionary (CoreServices.DCSCopyTextDefinition).
+pub fn lookup_macos_dictionary(word: str) -> str needs { std.sys.Process } {
+    let trimmed = word.trim()
+    if trimmed.is_empty() {
+        return "Type a word above and press Enter to look it up in macOS Dictionary."
+    }
+    let py = "import sys, ctypes, ctypes.util\nw = sys.argv[1]\ncs = ctypes.cdll.LoadLibrary('/System/Library/Frameworks/CoreServices.framework/CoreServices')\ncf = ctypes.cdll.LoadLibrary('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')\nclass CFRange(ctypes.Structure):\n    _fields_ = [('location', ctypes.c_long), ('length', ctypes.c_long)]\ncf.CFStringCreateWithCString.restype = ctypes.c_void_p\ncf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]\ncf.CFStringGetLength.restype = ctypes.c_long\ncf.CFStringGetLength.argtypes = [ctypes.c_void_p]\ncf.CFStringGetCString.restype = ctypes.c_bool\ncf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]\ncs.DCSCopyTextDefinition.restype = ctypes.c_void_p\ncs.DCSCopyTextDefinition.argtypes = [ctypes.c_void_p, ctypes.c_void_p, CFRange]\ns = cf.CFStringCreateWithCString(None, w.encode('utf-8'), 0x08000100)\nr = cs.DCSCopyTextDefinition(None, s, CFRange(0, cf.CFStringGetLength(s)))\nif not r:\n    print('No definition found for: ' + w)\nelse:\n    buf = ctypes.create_string_buffer(32768)\n    if cf.CFStringGetCString(r, buf, 32768, 0x08000100):\n        print(buf.value.decode('utf-8', errors='replace'))\n    else:\n        print('Definition available in Dictionary.app')"
+    let res = run_cmd_capture("/usr/bin/python3", ["-c", py, trimmed.clone()], 4_000_000_000u64)
+    if res.ok && !res.output.is_empty() {
+        res.output
+    } else {
+        "No local definition found for \"${trimmed}\". Press Enter to open in Dictionary.app."
+    }
+}
+
+/// Scan macOS Library folders for associated support/cache/preference files of an `.app`.
+pub fn scan_app_uninstall_paths(app_name: str, app_path: str, home_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    out.push(app_path.clone())
+    let needle = core.ascii_fold(app_name)
+    if needle.len() < 2u64 {
+        return out
+    }
+    let dirs: Vec<str> = [
+        std.path.join(home_dir, "Library/Application Support")
+        std.path.join(home_dir, "Library/Caches")
+        std.path.join(home_dir, "Library/Preferences")
+        std.path.join(home_dir, "Library/Saved Application State")
+        std.path.join(home_dir, "Library/Logs")
+    ]
+    for d in dirs {
+        let items = try {
+            std.sys.Fs.list(d)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        for e in items {
+            let folded = core.ascii_fold(e.name)
+            if folded.contains(needle) {
+                out.push(std.path.join(d, e.name))
+            }
+        }
+    }
+    out
+}
+
+/// Run a custom command or ad-hoc shell command in `/bin/zsh`.
+pub fn run_zsh_script(script: str, arg1: str) -> CmdResult needs { std.sys.Process } {
+    let args: Vec<str> = if arg1.is_empty() {
+        ["-lc", script.clone()]
+    } else {
+        ["-lc", script.clone(), "--", arg1.clone()]
+    }
+    run_cmd_capture("/bin/zsh", move args, 20_000_000_000u64)
+}
+
+/// Send a chat completion request to OpenAI, Anthropic, OpenRouter, Ollama, or Custom endpoint.
+pub fn call_ai_provider(
+    cfg: core.AiConfig,
+    api_key: str,
+    messages: [core.ChatMessage],
+) -> CmdResult needs { std.sys.Process } {
+    let url = if cfg.base_url.trim().is_empty() {
+        core.ai_default_base_url(cfg.provider)
+    } else {
+        cfg.base_url.clone()
+    }
+    let model = if cfg.model.trim().is_empty() {
+        core.ai_default_model(cfg.provider)
+    } else {
+        cfg.model.clone()
+    }
+
+    let is_anthropic = cfg.provider == core.AiProviderKind.Anthropic
+    let req_msgs: Vec<OpenAiMsg> = []
+    if !is_anthropic && !cfg.system_prompt.trim().is_empty() {
+        req_msgs.push(OpenAiMsg { role: "system", content: cfg.system_prompt.clone() })
+    }
+    for m in messages {
+        let r_str = match m.role {
+            core.ChatRole.User => "user"
+            core.ChatRole.Assistant => "assistant"
+            core.ChatRole.System => "system"
+        }
+        if is_anthropic && m.role == core.ChatRole.System {
+            continue
+        }
+        req_msgs.push(OpenAiMsg { role: r_str, content: m.content.clone() })
+    }
+
+    let body = if is_anthropic {
+        std.json.encode(AnthropicReq {
+            model: model.clone()
+            max_tokens: 1024u64
+            system: cfg.system_prompt.clone()
+            messages: move req_msgs
+        })
+    } else {
+        std.json.encode(OpenAiReq {
+            model: model.clone()
+            messages: move req_msgs
+        })
+    }
+
+    let args: Vec<str> = [
+        "-sS"
+        "--max-time"
+        "25"
+        "-X"
+        "POST"
+        "-H"
+        "Content-Type: application/json"
+    ]
+    if is_anthropic {
+        args.push("-H")
+        args.push("anthropic-version: 2023-06-01")
+        if !api_key.trim().is_empty() {
+            args.push("-H")
+            args.push("x-api-key: ${api_key.trim()}")
+        }
+    } else if !api_key.trim().is_empty() {
+        args.push("-H")
+        args.push("Authorization: Bearer ${api_key.trim()}")
+    }
+    args.push("-d")
+    args.push(move body)
+    args.push(move url)
+
+    let res = run_cmd_capture("/usr/bin/curl", move args, 30_000_000_000u64)
+    if !res.ok {
+        return CmdResult {
+            ok: false
+            output: "AI request failed (${core.ai_provider_label(cfg.provider)}): ${res.output}"
+        }
+    }
+    parse_ai_response(res.output, is_anthropic)
+}
+
+priv fn parse_ai_response(raw: str, is_anthropic: bool) -> CmdResult {
+    let bytes = std.bytes.of_str(raw)
+    let cur = std.json.Cursor.new(bytes.view_of())
+    if is_anthropic {
+        let extracted: Option<str> = try {
+            .Some(cur.field("content")?.index(0u64)?.field("text")?.as_str()?)
+        } catch {
+            std.json.Bad { .. } => .None
+        }
+        if extracted is .Some(text) && !text.is_empty() {
+            return CmdResult { ok: true, output: move text }
+        }
+    } else {
+        let extracted: Option<str> = try {
+            .Some(cur.field("choices")?.index(0u64)?.field("message")?.field("content")?.as_str()?)
+        } catch {
+            std.json.Bad { .. } => .None
+        }
+        if extracted is .Some(text) && !text.is_empty() {
+            return CmdResult { ok: true, output: move text }
+        }
+    }
+    let err_msg: Option<str> = try {
+        .Some(cur.field("error")?.field("message")?.as_str()?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    if err_msg is .Some(em) && !em.is_empty() {
+        return CmdResult { ok: false, output: "API Error: ${em}" }
+    }
+    CmdResult { ok: false, output: "Unexpected response: ${raw}" }
+}

@@ -1,0 +1,367 @@
+namespace core;
+
+/// Emoji & Symbols picker categories.
+@derive(Copy, Eq, std.Json)
+pub enum EmojiCategory {
+    All
+    Frequent
+    Smileys
+    People
+    Nature
+    Food
+    Travel
+    Activities
+    Objects
+    Symbols
+    Flags
+}
+
+pub fn emoji_category_label(c: EmojiCategory) -> str {
+    match c {
+        EmojiCategory.All => "All"
+        EmojiCategory.Frequent => "Frequent"
+        EmojiCategory.Smileys => "Smileys"
+        EmojiCategory.People => "People"
+        EmojiCategory.Nature => "Nature"
+        EmojiCategory.Food => "Food"
+        EmojiCategory.Travel => "Travel"
+        EmojiCategory.Activities => "Activities"
+        EmojiCategory.Objects => "Objects"
+        EmojiCategory.Symbols => "Symbols"
+        EmojiCategory.Flags => "Flags"
+    }
+}
+
+/// Skin tone modifier selection.
+@derive(Copy, Eq, std.Json)
+pub enum SkinTone {
+    Default
+    Light
+    MediumLight
+    Medium
+    MediumDark
+    Dark
+}
+
+pub fn skin_tone_suffix(t: SkinTone) -> str {
+    match t {
+        SkinTone.Default => ""
+        SkinTone.Light => "🏻"
+        SkinTone.MediumLight => "🏼"
+        SkinTone.Medium => "🏽"
+        SkinTone.MediumDark => "🏾"
+        SkinTone.Dark => "🏿"
+    }
+}
+
+pub fn skin_tone_label(t: SkinTone) -> str {
+    match t {
+        SkinTone.Default => "Default"
+        SkinTone.Light => "Light"
+        SkinTone.MediumLight => "Med-Light"
+        SkinTone.Medium => "Medium"
+        SkinTone.MediumDark => "Med-Dark"
+        SkinTone.Dark => "Dark"
+    }
+}
+
+/// One emoji or symbol entry in the catalog.
+pub struct EmojiItem {
+    pub glyph: str
+    pub name: str
+    pub keywords: str
+    pub category: EmojiCategory
+    pub supports_skin_tone: bool
+}
+
+pub fn apply_skin_tone(item: EmojiItem, tone: SkinTone) -> str {
+    if !item.supports_skin_tone || tone == SkinTone.Default {
+        item.glyph.clone()
+    } else {
+        "${item.glyph}${skin_tone_suffix(tone)}"
+    }
+}
+
+priv fn em(glyph: str, name: str, keywords: str, cat: EmojiCategory, tone: bool) -> EmojiItem {
+    EmojiItem {
+        glyph: glyph.clone()
+        name: name.clone()
+        keywords: keywords.clone()
+        category: cat
+        supports_skin_tone: tone
+    }
+}
+
+/// Rich built-in Emoji & Symbols catalog.
+pub fn emoji_catalog() -> Vec<EmojiItem> {
+    [
+        // Smileys & Emotion
+        em("😀", "Grinning Face", "smile happy grin joy", EmojiCategory.Smileys, false)
+        em("😂", "Face with Tears of Joy", "laugh lol funny cry happy", EmojiCategory.Smileys, false)
+        em("🥹", "Face Holding Back Tears", "aww emotional touched proud", EmojiCategory.Smileys, false)
+        em("😊", "Smiling Face with Smiling Eyes", "blush happy warm", EmojiCategory.Smileys, false)
+        em("😍", "Smiling Face with Heart-Eyes", "love crush heart", EmojiCategory.Smileys, false)
+        em("🤩", "Star-Struck", "wow amazed eyes stars", EmojiCategory.Smileys, false)
+        em("😎", "Smiling Face with Sunglasses", "cool shades awesome", EmojiCategory.Smileys, false)
+        em("🤔", "Thinking Face", "hmm wonder ponder question", EmojiCategory.Smileys, false)
+        em("🫡", "Saluting Face", "salute yes sir respect", EmojiCategory.Smileys, false)
+        em("🤨", "Face with Raised Eyebrow", "skeptical sus doubt", EmojiCategory.Smileys, false)
+        em("😏", "Smirking Face", "smirk smug sly", EmojiCategory.Smileys, false)
+        em("😌", "Relieved Face", "calm peace sigh", EmojiCategory.Smileys, false)
+        em("😴", "Sleeping Face", "zzz tired sleep nap", EmojiCategory.Smileys, false)
+        em("🤯", "Exploding Head", "mind blown shocked wow", EmojiCategory.Smileys, false)
+        em("😱", "Face Screaming in Fear", "scared omg shock", EmojiCategory.Smileys, false)
+        em("😭", "Loudly Crying Face", "sob sad tears", EmojiCategory.Smileys, false)
+        em("😤", "Face with Steam From Nose", "triumph frustrated hmph", EmojiCategory.Smileys, false)
+        em("😡", "Enraged Face", "angry mad furious", EmojiCategory.Smileys, false)
+        em("🥳", "Partying Face", "celebrate birthday party hooray", EmojiCategory.Smileys, false)
+        em("🤓", "Nerd Face", "geek glasses smart code", EmojiCategory.Smileys, false)
+        em("💀", "Skull", "dead rip skeleton", EmojiCategory.Smileys, false)
+        em("👻", "Ghost", "boo spooky halloween", EmojiCategory.Smileys, false)
+        em("🤖", "Robot", "ai bot machine", EmojiCategory.Smileys, false)
+        em("❤️", "Red Heart", "love like favorite", EmojiCategory.Smileys, false)
+        em("🧡", "Orange Heart", "love orange", EmojiCategory.Smileys, false)
+        em("💛", "Yellow Heart", "love yellow", EmojiCategory.Smileys, false)
+        em("💚", "Green Heart", "love green", EmojiCategory.Smileys, false)
+        em("💙", "Blue Heart", "love blue", EmojiCategory.Smileys, false)
+        em("💜", "Purple Heart", "love purple", EmojiCategory.Smileys, false)
+        em("🖤", "Black Heart", "love dark black", EmojiCategory.Smileys, false)
+        em("💯", "Hundred Points", "100 perfect score", EmojiCategory.Smileys, false)
+        em("🔥", "Fire", "hot lit flame burn", EmojiCategory.Smileys, false)
+        em("✨", "Sparkles", "magic shiny stars new ai", EmojiCategory.Smileys, false)
+        em("💥", "Collision", "boom bang crash", EmojiCategory.Smileys, false)
+
+        // People & Gestures
+        em("👍", "Thumbs Up", "yes ok approve like good", EmojiCategory.People, true)
+        em("👎", "Thumbs Down", "no dislike bad", EmojiCategory.People, true)
+        em("👏", "Clapping Hands", "applause bravo congrats", EmojiCategory.People, true)
+        em("🙌", "Raising Hands", "hooray celebrate praise", EmojiCategory.People, true)
+        em("🙏", "Folded Hands", "please thanks pray namaste", EmojiCategory.People, true)
+        em("🤝", "Handshake", "deal agree partner", EmojiCategory.People, false)
+        em("👋", "Waving Hand", "hello hi bye wave", EmojiCategory.People, true)
+        em("✌️", "Victory Hand", "peace two", EmojiCategory.People, true)
+        em("🤞", "Crossed Fingers", "luck hope wish", EmojiCategory.People, true)
+        em("👌", "OK Hand", "perfect okay nice", EmojiCategory.People, true)
+        em("💪", "Flexed Biceps", "strong muscle power gym", EmojiCategory.People, true)
+        em("👀", "Eyes", "look see watch review", EmojiCategory.People, false)
+        em("🧠", "Brain", "smart think mind idea", EmojiCategory.People, false)
+        em("🎉", "Party Popper", "tada celebrate launch ship", EmojiCategory.People, false)
+
+        // Nature & Weather
+        em("🌞", "Sun with Face", "sunny morning bright", EmojiCategory.Nature, false)
+        em("🌙", "Crescent Moon", "night dark sleep", EmojiCategory.Nature, false)
+        em("⭐", "Star", "favorite highlight", EmojiCategory.Nature, false)
+        em("⚡", "High Voltage", "lightning fast zap bolt power", EmojiCategory.Nature, false)
+        em("🌈", "Rainbow", "colors pride sky", EmojiCategory.Nature, false)
+        em("❄️", "Snowflake", "cold winter ice freeze", EmojiCategory.Nature, false)
+        em("🌱", "Seedling", "grow plant sprout new", EmojiCategory.Nature, false)
+        em("🌲", "Evergreen Tree", "forest pine nature", EmojiCategory.Nature, false)
+        em("🌸", "Cherry Blossom", "flower spring pink", EmojiCategory.Nature, false)
+        em("🐶", "Dog Face", "puppy pet dog", EmojiCategory.Nature, false)
+        em("🐱", "Cat Face", "kitty pet cat", EmojiCategory.Nature, false)
+        em("🦊", "Fox", "animal clever", EmojiCategory.Nature, false)
+        em("🐙", "Octopus", "ocean sea git", EmojiCategory.Nature, false)
+        em("🦋", "Butterfly", "insect fly", EmojiCategory.Nature, false)
+        em("🐛", "Bug", "defect issue debug insect", EmojiCategory.Nature, false)
+
+        // Food & Drink
+        em("☕", "Hot Beverage", "coffee cafe espresso tea", EmojiCategory.Food, false)
+        em("🍵", "Teacup Without Handle", "matcha green tea", EmojiCategory.Food, false)
+        em("🍺", "Beer Mug", "drink cheers pub", EmojiCategory.Food, false)
+        em("🍕", "Pizza", "food slice dinner", EmojiCategory.Food, false)
+        em("🍔", "Hamburger", "burger food lunch", EmojiCategory.Food, false)
+        em("🌮", "Taco", "food mexican", EmojiCategory.Food, false)
+        em("🍣", "Sushi", "japanese food fish", EmojiCategory.Food, false)
+        em("🍜", "Steaming Bowl", "ramen noodles soup", EmojiCategory.Food, false)
+        em("🍰", "Shortcake", "cake dessert sweet birthday", EmojiCategory.Food, false)
+        em("🍎", "Red Apple", "fruit mac apple", EmojiCategory.Food, false)
+        em("🥑", "Avocado", "fruit guac healthy", EmojiCategory.Food, false)
+
+        // Travel & Places
+        em("🚀", "Rocket", "launch ship deploy fast space", EmojiCategory.Travel, false)
+        em("✈️", "Airplane", "flight travel trip", EmojiCategory.Travel, false)
+        em("🚗", "Automobile", "car drive road", EmojiCategory.Travel, false)
+        em("🏠", "House", "home building", EmojiCategory.Travel, false)
+        em("🌍", "Globe Showing Europe-Africa", "world earth web global", EmojiCategory.Travel, false)
+        em("🧭", "Compass", "navigate direction explore", EmojiCategory.Travel, false)
+        em("🏔️", "Snow-Capped Mountain", "peak climb nature", EmojiCategory.Travel, false)
+
+        // Activities
+        em("🎯", "Bullseye", "target goal focus hit", EmojiCategory.Activities, false)
+        em("🏆", "Trophy", "win award prize champion", EmojiCategory.Activities, false)
+        em("🎮", "Video Game", "play controller gaming", EmojiCategory.Activities, false)
+        em("🎵", "Musical Note", "music song audio", EmojiCategory.Activities, false)
+        em("🎨", "Artist Palette", "design art color paint ui", EmojiCategory.Activities, false)
+        em("⚽", "Soccer Ball", "football sport", EmojiCategory.Activities, false)
+
+        // Objects & Tech
+        em("💻", "Laptop", "macbook computer code dev", EmojiCategory.Objects, false)
+        em("🖥️", "Desktop Computer", "mac screen monitor", EmojiCategory.Objects, false)
+        em("⌨️", "Keyboard", "type shortcut keys", EmojiCategory.Objects, false)
+        em("📱", "Mobile Phone", "iphone smartphone", EmojiCategory.Objects, false)
+        em("🔍", "Magnifying Glass Tilted Left", "search find lookup", EmojiCategory.Objects, false)
+        em("🔒", "Locked", "security private lock safe", EmojiCategory.Objects, false)
+        em("🔓", "Unlocked", "open access unlock", EmojiCategory.Objects, false)
+        em("🔑", "Key", "password secret token auth", EmojiCategory.Objects, false)
+        em("📦", "Package", "box release npm build", EmojiCategory.Objects, false)
+        em("📁", "File Folder", "directory files path", EmojiCategory.Objects, false)
+        em("📄", "Page Facing Up", "document file text", EmojiCategory.Objects, false)
+        em("📝", "Memo", "note write edit markdown", EmojiCategory.Objects, false)
+        em("📋", "Clipboard", "paste copy list", EmojiCategory.Objects, false)
+        em("🔗", "Link", "url chain quicklink", EmojiCategory.Objects, false)
+        em("📌", "Pushpin", "pin favorite stick", EmojiCategory.Objects, false)
+        em("📅", "Calendar", "date schedule event meeting", EmojiCategory.Objects, false)
+        em("⏰", "Alarm Clock", "time reminder timer", EmojiCategory.Objects, false)
+        em("💡", "Light Bulb", "idea tip bright", EmojiCategory.Objects, false)
+        em("🔧", "Wrench", "tool fix config settings", EmojiCategory.Objects, false)
+        em("⚙️", "Gear", "settings preferences config", EmojiCategory.Objects, false)
+        em("🧪", "Test Tube", "test lab experiment", EmojiCategory.Objects, false)
+        em("🗑️", "Wastebasket", "trash delete remove bin", EmojiCategory.Objects, false)
+        em("📷", "Camera", "photo snapshot video", EmojiCategory.Objects, false)
+        em("🔔", "Bell", "notification alert alarm", EmojiCategory.Objects, false)
+
+        // Symbols & Technical Punctuation
+        em("✅", "Check Mark Button", "done ok pass success yes", EmojiCategory.Symbols, false)
+        em("❌", "Cross Mark", "no error fail cancel wrong", EmojiCategory.Symbols, false)
+        em("⚠️", "Warning", "caution alert danger", EmojiCategory.Symbols, false)
+        em("ℹ️", "Information", "info details help", EmojiCategory.Symbols, false)
+        em("❓", "Red Question Mark", "help question ask", EmojiCategory.Symbols, false)
+        em("❗", "Red Exclamation Mark", "important alert bang", EmojiCategory.Symbols, false)
+        em("➕", "Plus", "add new create", EmojiCategory.Symbols, false)
+        em("➖", "Minus", "subtract remove", EmojiCategory.Symbols, false)
+        em("⌘", "Place of Interest Sign", "command cmd mac key", EmojiCategory.Symbols, false)
+        em("⌥", "Option Key", "alt option mac key", EmojiCategory.Symbols, false)
+        em("⌃", "Up Arrowhead", "control ctrl mac key", EmojiCategory.Symbols, false)
+        em("⇧", "Upwards White Arrow", "shift mac key", EmojiCategory.Symbols, false)
+        em("↵", "Return Symbol", "enter return key", EmojiCategory.Symbols, false)
+        em("⇥", "Tab Symbol", "tab key rightwards", EmojiCategory.Symbols, false)
+        em("→", "Rightwards Arrow", "arrow right next", EmojiCategory.Symbols, false)
+        em("←", "Leftwards Arrow", "arrow left back", EmojiCategory.Symbols, false)
+        em("↑", "Upwards Arrow", "arrow up", EmojiCategory.Symbols, false)
+        em("↓", "Downwards Arrow", "arrow down", EmojiCategory.Symbols, false)
+        em("∞", "Infinity", "forever endless math", EmojiCategory.Symbols, false)
+        em("±", "Plus-Minus Sign", "math approx", EmojiCategory.Symbols, false)
+        em("≠", "Not Equal To", "math inequality", EmojiCategory.Symbols, false)
+        em("≤", "Less-Than or Equal To", "math leq", EmojiCategory.Symbols, false)
+        em("≥", "Greater-Than or Equal To", "math geq", EmojiCategory.Symbols, false)
+        em("©", "Copyright", "symbol legal", EmojiCategory.Symbols, false)
+        em("™", "Trade Mark", "tm symbol", EmojiCategory.Symbols, false)
+        em("—", "Em Dash", "punctuation dash typography", EmojiCategory.Symbols, false)
+        em("…", "Horizontal Ellipsis", "dots punctuation", EmojiCategory.Symbols, false)
+
+        // Flags
+        em("🇺🇸", "Flag: United States", "usa us america", EmojiCategory.Flags, false)
+        em("🇬🇧", "Flag: United Kingdom", "uk britain england", EmojiCategory.Flags, false)
+        em("🇨🇦", "Flag: Canada", "ca maple", EmojiCategory.Flags, false)
+        em("🇩🇪", "Flag: Germany", "de deutsch", EmojiCategory.Flags, false)
+        em("🇫🇷", "Flag: France", "fr french", EmojiCategory.Flags, false)
+        em("🇯🇵", "Flag: Japan", "jp japanese", EmojiCategory.Flags, false)
+        em("🇰🇷", "Flag: South Korea", "kr korea", EmojiCategory.Flags, false)
+        em("🇧🇷", "Flag: Brazil", "br brazil", EmojiCategory.Flags, false)
+        em("🇮🇳", "Flag: India", "in india", EmojiCategory.Flags, false)
+        em("🏳️", "White Flag", "flag surrender", EmojiCategory.Flags, false)
+        em("🏴‍☠️", "Pirate Flag", "pirate skull", EmojiCategory.Flags, false)
+    ]
+}
+
+/// Persisted emoji usage frequency, pinned emojis, and preferred skin tone.
+@derive(std.Json)
+pub struct EmojiStore {
+    pub skin_tone: SkinTone
+    pub pinned: Vec<str>
+    pub counts: Map<str, u64>
+}
+
+pub fn EmojiStore.new() -> EmojiStore {
+    EmojiStore {
+        skin_tone: SkinTone.Default
+        pinned: ["🔥", "✨", "🚀", "👍"]
+        counts: Map.new()
+    }
+}
+
+pub fn EmojiStore.record_use(mut store: EmojiStore, glyph: str) {
+    let cur = store.counts.lookup(glyph) ?? 0u64
+    store.counts.insert(glyph.clone(), cur + 1u64)
+}
+
+pub fn EmojiStore.toggle_pin(mut store: EmojiStore, glyph: str) -> bool {
+    let kept: Vec<str> = []
+    let existed = false
+    for p in store.pinned {
+        if p == glyph {
+            existed = true
+        } else {
+            kept.push(p.clone())
+        }
+    }
+    if existed {
+        store.pinned = move kept
+        false
+    } else {
+        kept.push(glyph.clone())
+        store.pinned = move kept
+        true
+    }
+}
+
+priv fn clone_emoji(item: EmojiItem) -> EmojiItem {
+    EmojiItem {
+        glyph: item.glyph.clone()
+        name: item.name.clone()
+        keywords: item.keywords.clone()
+        category: item.category
+        supports_skin_tone: item.supports_skin_tone
+    }
+}
+
+pub fn EmojiStore.search(store: EmojiStore, query: str, category: EmojiCategory) -> Vec<EmojiItem> {
+    let q = query.trim()
+    let all = emoji_catalog()
+    let out: Vec<EmojiItem> = []
+
+    if category == EmojiCategory.Frequent && q.is_empty() {
+        for item in all {
+            let uses = store.counts.lookup(item.glyph) ?? 0u64
+            if uses > 0u64 || store.pinned.contains(item.glyph) {
+                out.push(clone_emoji(item))
+            }
+        }
+        return out
+    }
+
+    for item in all {
+        if category != EmojiCategory.All && category != EmojiCategory.Frequent && item.category != category {
+            continue
+        }
+        if !q.is_empty() {
+            let hit = item.glyph == q
+                || fuzzy_match(q, item.name).is_some()
+                || fuzzy_match(q, item.keywords).is_some()
+            if !hit {
+                continue
+            }
+        }
+        out.push(clone_emoji(item))
+    }
+    out
+}
+
+pub fn save_emoji_store(store: EmojiStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    std.sys.write_text(path, std.json.encode(store))?
+}
+
+pub fn load_emoji_store(path: str) -> EmojiStore needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return EmojiStore.new()
+        std.Malformed { .. } => return EmojiStore.new()
+    }
+    try {
+        std.json.decode<EmojiStore>(text)?
+    } catch {
+        std.json.Bad { .. } => EmojiStore.new()
+    }
+}

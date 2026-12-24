@@ -1,0 +1,366 @@
+namespace app;
+
+/// Bloodcast design system tokens in Blood (obsidian glass Dark and Light themes).
+/// Supports both Dark (frozen white-alpha ramp over obsidian) and Light (inverted black-alpha ramp).
+pub fn is_dark_theme(mode: core.AppearanceMode) -> bool {
+    mode != core.AppearanceMode.Light
+}
+
+pub fn col_panel_bg(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(14u8, 14u8, 17u8, 0.84) } else { ui.Color.srgb(248u8, 247u8, 248u8, 0.86) }
+}
+
+pub fn col_window_bg(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(16u8, 16u8, 19u8, 1.0) } else { ui.Color.srgb(246u8, 245u8, 247u8, 1.0) }
+}
+
+pub fn col_sidebar_bg(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(12u8, 12u8, 15u8, 1.0) } else { ui.Color.srgb(238u8, 236u8, 239u8, 1.0) }
+}
+
+/// Official Blood brand colors from `anomalyco/blood` (`favicon.svg` #DC1F3A, `Airlock.css` #FF4057, `index.html` #0E0E0E).
+pub fn col_blood_crimson() -> ui.Color { ui.Color.srgb(220u8, 31u8, 58u8, 1.0) }
+pub fn col_blood_bright() -> ui.Color { ui.Color.srgb(255u8, 64u8, 87u8, 1.0) }
+pub fn col_blood_border(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(220u8, 31u8, 58u8, 0.88) } else { ui.Color.srgb(220u8, 31u8, 58u8, 0.78) }
+}
+pub fn col_blood_border_soft(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(220u8, 31u8, 58u8, 0.48) } else { ui.Color.srgb(220u8, 31u8, 58u8, 0.40) }
+}
+
+pub fn col_terminal_bg(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(16u8, 17u8, 20u8, 1.0) } else { ui.Color.srgb(252u8, 252u8, 254u8, 1.0) }
+}
+
+pub fn col_selection(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.11) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.09) }
+}
+
+pub fn col_row_hover(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.055) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.045) }
+}
+
+pub fn col_card_fill(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.05) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.04) }
+}
+
+pub fn col_card_stroke(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.11) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.11) }
+}
+
+pub fn col_control_surface(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.08) }
+}
+
+pub fn col_control_hover(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.16) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.14) }
+}
+
+pub fn col_border(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.18) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.16) }
+}
+
+pub fn col_separator(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.09) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.10) }
+}
+
+pub fn col_glass_capsule(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(38u8, 40u8, 48u8, 0.94) } else { ui.Color.srgb(255u8, 255u8, 255u8, 0.94) }
+}
+
+pub fn col_popover_bg(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(30u8, 32u8, 39u8, 0.98) } else { ui.Color.srgb(252u8, 252u8, 255u8, 0.98) }
+}
+
+pub fn col_scrim() -> ui.Color {
+    ui.Color.srgb(0u8, 0u8, 0u8, 0.44)
+}
+
+pub fn col_text_primary(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.96) } else { ui.Color.srgb(15u8, 17u8, 22u8, 0.96) }
+}
+
+pub fn col_text_secondary(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.60) } else { ui.Color.srgb(15u8, 17u8, 22u8, 0.60) }
+}
+
+pub fn col_text_tertiary(dark: bool) -> ui.Color {
+    if dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.40) } else { ui.Color.srgb(15u8, 17u8, 22u8, 0.42) }
+}
+
+pub fn col_brand() -> ui.Color { col_blood_crimson() }
+pub fn col_primary_action() -> ui.Color { col_blood_crimson() }
+pub fn col_green() -> ui.Color { ui.Color.srgb(74u8, 222u8, 128u8, 1.0) }
+pub fn col_red() -> ui.Color { ui.Color.srgb(248u8, 113u8, 113u8, 1.0) }
+pub fn col_orange() -> ui.Color { ui.Color.srgb(251u8, 146u8, 60u8, 1.0) }
+
+/// Saturated `IconTint` palette colors for command and feature tiles.
+pub fn col_icon_tint(t: core.IconTint) -> ui.Color {
+    match t {
+        core.IconTint.Gray => ui.Color.srgb(142u8, 142u8, 147u8, 1.0)
+        core.IconTint.Graphite => ui.Color.srgb(72u8, 72u8, 78u8, 1.0)
+        core.IconTint.Blue => ui.Color.srgb(42u8, 132u8, 250u8, 1.0)
+        core.IconTint.Cyan => ui.Color.srgb(50u8, 173u8, 230u8, 1.0)
+        core.IconTint.Mint => ui.Color.srgb(42u8, 196u8, 176u8, 1.0)
+        core.IconTint.Green => ui.Color.srgb(52u8, 199u8, 89u8, 1.0)
+        core.IconTint.Yellow => ui.Color.srgb(245u8, 185u8, 20u8, 1.0)
+        core.IconTint.Orange => ui.Color.srgb(255u8, 149u8, 10u8, 1.0)
+        core.IconTint.Red => ui.Color.srgb(245u8, 72u8, 66u8, 1.0)
+        core.IconTint.Pink => ui.Color.srgb(248u8, 74u8, 112u8, 1.0)
+        core.IconTint.Purple => ui.Color.srgb(175u8, 82u8, 222u8, 1.0)
+        core.IconTint.Indigo => ui.Color.srgb(98u8, 96u8, 235u8, 1.0)
+        core.IconTint.Brown => ui.Color.srgb(168u8, 132u8, 96u8, 1.0)
+    }
+}
+
+pub fn style_panel_root(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_panel_bg(dark))
+        .with_border(1.5, col_blood_border(dark))
+        .with_radius(20.0)
+}
+
+pub fn style_window_root(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_window_bg(dark))
+}
+
+pub fn style_sidebar(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_sidebar_bg(dark))
+        .with_pad_all(10.0)
+}
+
+pub fn style_search_field(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(ui.Color.clear())
+        .with_pad_xy(4.0, 6.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(19.0, 0u8))
+}
+
+pub fn style_form_field(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_card_fill(dark))
+        .with_border(1.0, col_border(dark))
+        .with_radius(10.0)
+        .with_pad_xy(10.0, 7.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(13.0, 0u8))
+}
+
+pub fn style_section_header(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_color(col_text_tertiary(dark))
+        .with_font(ui.Font.sized(11.5, 0u8))
+        .with_pad_xy(10.0, 2.0)
+}
+
+priv fn style_row(selected: bool, dark: bool) -> ui.Style {
+    let base = ui.Style.plain()
+        .with_radius(10.0)
+        .with_pad_xy(10.0, 7.0)
+    if selected {
+        base.with_bg(col_selection(dark))
+    } else {
+        base.with_bg(ui.Color.clear())
+            .with_hover_bg(col_row_hover(dark))
+    }
+}
+
+pub fn style_icon_tile(tint: core.IconTint) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_icon_tint(tint))
+        .with_radius(6.5)
+        .with_color(ui.Color.srgb(255u8, 255u8, 255u8, 0.98))
+        .with_font(ui.Font.sized(10.0, 0u8))
+}
+
+pub fn style_keycap(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_control_surface(dark))
+        .with_border(1.0, col_border(dark))
+        .with_radius(6.0)
+        .with_pad_xy(5.5, 2.0)
+        .with_color(col_text_secondary(dark))
+        .with_font(ui.Font.sized(11.0, 0u8))
+}
+
+priv fn style_bar_pill(active: bool, dark: bool) -> ui.Style {
+    let base = ui.Style.plain()
+        .with_radius(8.0)
+        .with_pad_xy(9.0, 4.5)
+        .with_font(ui.Font.sized(12.0, 0u8))
+    if active {
+        base.with_bg(ui.Color.srgb(220u8, 31u8, 58u8, 0.22))
+            .with_border(1.0, col_blood_border(dark))
+            .with_color(col_text_primary(dark))
+    } else {
+        base.with_bg(col_card_fill(dark))
+            .with_hover_bg(col_control_hover(dark))
+            .with_color(col_text_secondary(dark))
+    }
+}
+
+pub fn style_footer_capsule(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_glass_capsule(dark))
+        .with_border(1.0, col_blood_border_soft(dark))
+        .with_radius(18.0)
+        .with_pad_xy(10.0, 4.0)
+}
+
+pub fn style_menu_circle(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_glass_capsule(dark))
+        .with_hover_bg(col_control_hover(dark))
+        .with_border(1.0, col_blood_border_soft(dark))
+        .with_radius(18.0)
+        .with_pad_xy(9.0, 6.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(14.0, 0u8))
+}
+
+pub fn style_bar_button(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(ui.Color.clear())
+        .with_hover_bg(col_row_hover(dark))
+        .with_radius(14.0)
+        .with_pad_xy(8.0, 4.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(12.5, 0u8))
+}
+
+pub fn style_primary_btn() -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_blood_crimson())
+        .with_hover_bg(col_blood_bright())
+        .with_radius(9.0)
+        .with_pad_xy(14.0, 7.0)
+        .with_color(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        .with_font(ui.Font.sized(13.0, 0u8))
+}
+
+pub fn style_destructive_btn() -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_red())
+        .with_hover_bg(ui.Color.srgb(252u8, 130u8, 130u8, 1.0))
+        .with_radius(9.0)
+        .with_pad_xy(14.0, 7.0)
+        .with_color(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        .with_font(ui.Font.sized(13.0, 0u8))
+}
+
+pub fn style_secondary_btn(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_control_surface(dark))
+        .with_hover_bg(col_control_hover(dark))
+        .with_border(1.0, col_border(dark))
+        .with_radius(9.0)
+        .with_pad_xy(12.0, 7.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(13.0, 0u8))
+}
+
+pub fn style_card(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_card_fill(dark))
+        .with_border(1.0, col_card_stroke(dark))
+        .with_radius(12.0)
+        .with_pad_xy(14.0, 12.0)
+}
+
+priv fn style_calc_card(is_err: bool, dark: bool) -> ui.Style {
+    let border_col = if is_err { col_red() } else { col_card_stroke(dark) }
+    ui.Style.plain()
+        .with_bg(col_card_fill(dark))
+        .with_hover_bg(col_row_hover(dark))
+        .with_border(1.0, border_col)
+        .with_radius(12.0)
+        .with_pad_xy(14.0, 12.0)
+}
+
+pub fn style_popover_panel(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_popover_bg(dark))
+        .with_border(1.25, col_blood_border(dark))
+        .with_radius(16.0)
+        .with_pad_all(8.0)
+}
+
+pub fn style_dialog_panel(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_popover_bg(dark))
+        .with_border(1.5, col_blood_border(dark))
+        .with_radius(20.0)
+        .with_pad_all(18.0)
+}
+
+priv fn style_emoji_cell(selected: bool, dark: bool) -> ui.Style {
+    let base = ui.Style.plain()
+        .with_radius(12.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(24.0, 0u8))
+    if selected {
+        base.with_bg(col_selection(dark))
+            .with_border(1.5, col_blood_bright())
+    } else {
+        base.with_bg(col_card_fill(dark))
+            .with_hover_bg(col_control_hover(dark))
+            .with_border(1.0, ui.Color.clear())
+    }
+}
+
+pub fn style_code_block(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_terminal_bg(dark))
+        .with_border(1.0, col_card_stroke(dark))
+        .with_radius(12.0)
+        .with_pad_all(12.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(12.5, 0u8))
+}
+
+pub fn style_title(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(13.5, 0u8))
+}
+
+pub fn style_heading(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(16.0, 0u8))
+}
+
+pub fn style_subtitle(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_color(col_text_secondary(dark))
+        .with_font(ui.Font.sized(12.0, 0u8))
+}
+
+pub fn style_trailing(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_color(col_text_tertiary(dark))
+        .with_font(ui.Font.sized(12.0, 0u8))
+}
+
+pub fn style_calc_value(is_err: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_color(if is_err { col_red() } else { col_green() })
+        .with_font(ui.Font.sized(26.0, 0u8))
+}
+
+pub fn style_separator(dark: bool) -> ui.Style {
+    ui.Style.plain().with_bg(col_separator(dark))
+}
+
+pub fn style_toast_pill(dark: bool) -> ui.Style {
+    ui.Style.plain()
+        .with_bg(col_glass_capsule(dark))
+        .with_border(1.0, col_border(dark))
+        .with_radius(14.0)
+        .with_pad_xy(10.0, 4.0)
+        .with_color(col_text_primary(dark))
+        .with_font(ui.Font.sized(12.0, 0u8))
+}

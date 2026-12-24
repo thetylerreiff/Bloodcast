@@ -1,0 +1,464 @@
+namespace core;
+
+/// All 32 built-in macOS system actions.
+@derive(Copy, Eq, std.Json)
+pub enum SystemActionID {
+    LockScreen
+    Sleep
+    SleepDisplays
+    Restart
+    ShutDown
+    LogOut
+    ShowScreenSaver
+    PlayPause
+    NextTrack
+    PreviousTrack
+    ToggleMute
+    ToggleMicrophoneMute
+    VolumeUp
+    VolumeDown
+    Volume0
+    Volume25
+    Volume50
+    Volume75
+    Volume100
+    ShowDesktop
+    ToggleAppearance
+    ToggleStageManager
+    OpenTrash
+    EmptyTrash
+    EjectAllDisks
+    ToggleHiddenFiles
+    HideOtherApps
+    UnhideAllApps
+    QuitAllApps
+    DismissNotifications
+    ToggleBluetooth
+}
+
+/// Confirmation policy for destructive or session-ending system actions.
+@derive(Copy, Eq)
+pub enum ActionConfirmation {
+    None
+    Required
+    FollowsFinder
+    Computed
+}
+
+/// One system action entry in the catalog.
+pub struct SystemActionDef {
+    pub id: SystemActionID
+    pub slug: str
+    pub name: str
+    pub subtitle: str
+    pub badge: str
+    pub confirmation: ActionConfirmation
+    pub confirm_title: str
+    pub confirm_message: str
+    pub keywords: Vec<str>
+}
+
+pub fn system_action_entry_id(slug: str) -> str {
+    "system-action:${slug}"
+}
+
+pub fn system_action_catalog() -> Vec<SystemActionDef> {
+    [
+        SystemActionDef {
+            id: SystemActionID.LockScreen
+            slug: "lock-screen"
+            name: "Lock Screen"
+            subtitle: "Lock this Mac immediately"
+            badge: "lock.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["lock", "security", "screen"]
+        }
+        SystemActionDef {
+            id: SystemActionID.Sleep
+            slug: "sleep"
+            name: "Sleep"
+            subtitle: "Put this Mac to sleep"
+            badge: "moon.zzz.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["sleep", "suspend", "power"]
+        }
+        SystemActionDef {
+            id: SystemActionID.SleepDisplays
+            slug: "sleep-displays"
+            name: "Sleep Displays"
+            subtitle: "Turn off connected displays"
+            badge: "display"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["display", "monitor", "screen", "off"]
+        }
+        SystemActionDef {
+            id: SystemActionID.Restart
+            slug: "restart"
+            name: "Restart"
+            subtitle: "Restart this Mac"
+            badge: "arrow.clockwise"
+            confirmation: ActionConfirmation.Required
+            confirm_title: "Restart your Mac?"
+            confirm_message: "Applications with unsaved changes may ask you to save."
+            keywords: ["reboot", "restart", "power"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ShutDown
+            slug: "shut-down"
+            name: "Shut Down"
+            subtitle: "Shut down this Mac"
+            badge: "power"
+            confirmation: ActionConfirmation.Required
+            confirm_title: "Shut down your Mac?"
+            confirm_message: "Applications with unsaved changes may ask you to save."
+            keywords: ["shutdown", "power off", "halt"]
+        }
+        SystemActionDef {
+            id: SystemActionID.LogOut
+            slug: "log-out"
+            name: "Log Out"
+            subtitle: "Log out of the current macOS session"
+            badge: "rectangle.portrait.and.arrow.right.fill"
+            confirmation: ActionConfirmation.Required
+            confirm_title: "Log out now?"
+            confirm_message: "Applications with unsaved changes may ask you to save."
+            keywords: ["logout", "sign out", "session"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ShowScreenSaver
+            slug: "show-screen-saver"
+            name: "Show Screen Saver"
+            subtitle: "Start the macOS screen saver"
+            badge: "sparkles.tv"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["screensaver", "saver"]
+        }
+        SystemActionDef {
+            id: SystemActionID.PlayPause
+            slug: "play-pause"
+            name: "Play / Pause"
+            subtitle: "Toggle media playback"
+            badge: "playpause.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["music", "spotify", "media", "pause", "play"]
+        }
+        SystemActionDef {
+            id: SystemActionID.NextTrack
+            slug: "next-track"
+            name: "Next Track"
+            subtitle: "Skip to the next media track"
+            badge: "forward.end.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["music", "skip", "forward", "media"]
+        }
+        SystemActionDef {
+            id: SystemActionID.PreviousTrack
+            slug: "previous-track"
+            name: "Previous Track"
+            subtitle: "Return to the previous media track"
+            badge: "backward.end.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["music", "back", "rewind", "media"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ToggleMute
+            slug: "toggle-mute"
+            name: "Toggle Mute"
+            subtitle: "Mute or unmute system output audio"
+            badge: "speaker.slash.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["sound", "audio", "mute", "speaker"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ToggleMicrophoneMute
+            slug: "toggle-microphone-mute"
+            name: "Toggle Microphone Mute"
+            subtitle: "Mute or unmute system input microphone"
+            badge: "mic.slash.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["mic", "microphone", "input", "mute"]
+        }
+        SystemActionDef {
+            id: SystemActionID.VolumeUp
+            slug: "volume-up"
+            name: "Turn Volume Up"
+            subtitle: "Increase output volume by 5%"
+            badge: "speaker.plus.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["sound", "audio", "louder"]
+        }
+        SystemActionDef {
+            id: SystemActionID.VolumeDown
+            slug: "volume-down"
+            name: "Turn Volume Down"
+            subtitle: "Decrease output volume by 5%"
+            badge: "speaker.minus.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["sound", "audio", "quieter"]
+        }
+        SystemActionDef {
+            id: SystemActionID.Volume0
+            slug: "volume-0"
+            name: "Set Volume to 0%"
+            subtitle: "Set output volume to silent"
+            badge: "speaker.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["volume", "silent", "mute"]
+        }
+        SystemActionDef {
+            id: SystemActionID.Volume25
+            slug: "volume-25"
+            name: "Set Volume to 25%"
+            subtitle: "Set output volume to 25%"
+            badge: "speaker.wave.1.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["volume", "sound"]
+        }
+        SystemActionDef {
+            id: SystemActionID.Volume50
+            slug: "volume-50"
+            name: "Set Volume to 50%"
+            subtitle: "Set output volume to 50%"
+            badge: "speaker.wave.2.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["volume", "sound"]
+        }
+        SystemActionDef {
+            id: SystemActionID.Volume75
+            slug: "volume-75"
+            name: "Set Volume to 75%"
+            subtitle: "Set output volume to 75%"
+            badge: "speaker.wave.3.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["volume", "sound"]
+        }
+        SystemActionDef {
+            id: SystemActionID.Volume100
+            slug: "volume-100"
+            name: "Set Volume to 100%"
+            subtitle: "Set output volume to maximum"
+            badge: "speaker.wave.3.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["volume", "max", "sound"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ShowDesktop
+            slug: "show-desktop"
+            name: "Show Desktop"
+            subtitle: "Reveal the desktop behind open windows"
+            badge: "macwindow.on.rectangle"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["desktop", "minimize", "clear"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ToggleAppearance
+            slug: "toggle-system-appearance"
+            name: "Toggle System Appearance"
+            subtitle: "Switch macOS between Light and Dark mode"
+            badge: "circle.lefthalf.filled"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["dark", "light", "theme", "appearance"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ToggleStageManager
+            slug: "toggle-stage-manager"
+            name: "Toggle Stage Manager"
+            subtitle: "Enable or disable macOS Stage Manager"
+            badge: "squares.leading.rectangle"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["stage", "windows", "workspace"]
+        }
+        SystemActionDef {
+            id: SystemActionID.OpenTrash
+            slug: "open-trash"
+            name: "Open Trash"
+            subtitle: "Open the Trash folder in Finder"
+            badge: "trash.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["bin", "trash", "finder"]
+        }
+        SystemActionDef {
+            id: SystemActionID.EmptyTrash
+            slug: "empty-trash"
+            name: "Empty Trash"
+            subtitle: "Permanently remove items in Trash"
+            badge: "trash.slash.fill"
+            confirmation: ActionConfirmation.FollowsFinder
+            confirm_title: "Empty Trash?"
+            confirm_message: "The items in the Trash will be permanently deleted."
+            keywords: ["bin", "delete", "clean", "trash"]
+        }
+        SystemActionDef {
+            id: SystemActionID.EjectAllDisks
+            slug: "eject-all-disks"
+            name: "Eject All Disks"
+            subtitle: "Safely unmount all external and removable volumes"
+            badge: "eject.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["usb", "drive", "unmount", "disk", "volume"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ToggleHiddenFiles
+            slug: "toggle-hidden-files"
+            name: "Toggle Hidden Files"
+            subtitle: "Show or hide dotfiles in Finder"
+            badge: "eye.slash.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["dotfiles", "finder", "hidden", "invisible"]
+        }
+        SystemActionDef {
+            id: SystemActionID.HideOtherApps
+            slug: "hide-all-apps-except-frontmost"
+            name: "Hide All Apps Except Frontmost"
+            subtitle: "Hide all background applications"
+            badge: "eye.slash.circle.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["focus", "hide", "others"]
+        }
+        SystemActionDef {
+            id: SystemActionID.UnhideAllApps
+            slug: "unhide-all-hidden-apps"
+            name: "Unhide All Hidden Apps"
+            subtitle: "Restore all hidden applications"
+            badge: "eye.circle.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["show", "unhide", "restore"]
+        }
+        SystemActionDef {
+            id: SystemActionID.QuitAllApps
+            slug: "quit-all-apps"
+            name: "Quit All Applications"
+            subtitle: "Close all open user applications"
+            badge: "xmark.circle.fill"
+            confirmation: ActionConfirmation.Computed
+            confirm_title: "Quit All Applications?"
+            confirm_message: "Open applications with unsaved changes may prompt you to save."
+            keywords: ["close all", "quit", "apps"]
+        }
+        SystemActionDef {
+            id: SystemActionID.DismissNotifications
+            slug: "dismiss-notifications"
+            name: "Dismiss Notifications"
+            subtitle: "Clear visible macOS Notification Center banners"
+            badge: "bell.slash.fill"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["alerts", "banners", "clear", "notifications"]
+        }
+        SystemActionDef {
+            id: SystemActionID.ToggleBluetooth
+            slug: "toggle-bluetooth"
+            name: "Toggle Bluetooth"
+            subtitle: "Open Bluetooth settings or toggle radio power"
+            badge: "dot.radiowaves.left.and.right"
+            confirmation: ActionConfirmation.None
+            confirm_title: ""
+            confirm_message: ""
+            keywords: ["wireless", "headphones", "bluetooth"]
+        }
+    ]
+}
+
+pub fn find_system_action(id: SystemActionID) -> Option<SystemActionDef> {
+    let all = system_action_catalog()
+    for a in all {
+        if a.id == id {
+            return .Some(a.clone())
+        }
+    }
+    .None
+}
+
+/// Step output volume along a clean 5% grid from the nearest 5% mark.
+pub fn step_volume_5pct(current: i64, up: bool) -> i64 {
+    let clamped = if current < 0 { 0 } else if current > 100 { 100 } else { current }
+    let nearest = ((clamped + 2) / 5) * 5
+    let next = if up { nearest + 5 } else { nearest - 5 }
+    if next < 0 { 0 } else if next > 100 { 100 } else { next }
+}
+
+/// macOS System Settings pane entry.
+pub struct SystemSettingPane {
+    pub id: str
+    pub name: str
+    pub url: str
+    pub keywords: Vec<str>
+}
+
+pub fn system_settings_catalog() -> Vec<SystemSettingPane> {
+    [
+        SystemSettingPane { id: "pref:wifi", name: "Wi-Fi", url: "x-apple.systempreferences:com.apple.wifi-settings-extension", keywords: ["network", "wireless", "internet"] }
+        SystemSettingPane { id: "pref:bluetooth", name: "Bluetooth", url: "x-apple.systempreferences:com.apple.BluetoothSettings", keywords: ["wireless", "airpods", "devices"] }
+        SystemSettingPane { id: "pref:network", name: "Network", url: "x-apple.systempreferences:com.apple.Network-Settings.extension", keywords: ["vpn", "ethernet", "dns", "ip"] }
+        SystemSettingPane { id: "pref:general", name: "General", url: "x-apple.systempreferences:com.apple.systempreferences.GeneralSettings", keywords: ["about", "software update", "storage", "airdrop"] }
+        SystemSettingPane { id: "pref:appearance", name: "Appearance", url: "x-apple.systempreferences:com.apple.Appearance-Settings.extension", keywords: ["dark", "light", "accent", "theme"] }
+        SystemSettingPane { id: "pref:accessibility", name: "Accessibility", url: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension", keywords: ["voiceover", "zoom", "reduce motion"] }
+        SystemSettingPane { id: "pref:control-center", name: "Control Center", url: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension", keywords: ["menu bar", "clock", "siri"] }
+        SystemSettingPane { id: "pref:desktop-dock", name: "Desktop & Dock", url: "x-apple.systempreferences:com.apple.Desktop-Settings.extension", keywords: ["dock", "stage manager", "hot corners", "mission control"] }
+        SystemSettingPane { id: "pref:displays", name: "Displays", url: "x-apple.systempreferences:com.apple.Displays-Settings.extension", keywords: ["monitor", "resolution", "night shift", "brightness"] }
+        SystemSettingPane { id: "pref:wallpaper", name: "Wallpaper", url: "x-apple.systempreferences:com.apple.Wallpaper-Settings.extension", keywords: ["background", "desktop picture"] }
+        SystemSettingPane { id: "pref:screen-saver", name: "Screen Saver", url: "x-apple.systempreferences:com.apple.ScreenSaver-Settings.extension", keywords: ["aerial", "saver"] }
+        SystemSettingPane { id: "pref:battery", name: "Battery", url: "x-apple.systempreferences:com.apple.Battery-Settings.extension", keywords: ["power", "energy", "low power"] }
+        SystemSettingPane { id: "pref:lock-screen", name: "Lock Screen", url: "x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension", keywords: ["password", "sleep", "timeout"] }
+        SystemSettingPane { id: "pref:privacy", name: "Privacy & Security", url: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension", keywords: ["permissions", "filevault", "firewall", "camera", "microphone"] }
+        SystemSettingPane { id: "pref:notifications", name: "Notifications", url: "x-apple.systempreferences:com.apple.Notifications-Settings.extension", keywords: ["alerts", "banners", "badges"] }
+        SystemSettingPane { id: "pref:sound", name: "Sound", url: "x-apple.systempreferences:com.apple.Sound-Settings.extension", keywords: ["audio", "volume", "output", "input", "microphone"] }
+        SystemSettingPane { id: "pref:focus", name: "Focus", url: "x-apple.systempreferences:com.apple.Focus-Settings.extension", keywords: ["do not disturb", "dnd"] }
+        SystemSettingPane { id: "pref:keyboard", name: "Keyboard", url: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension", keywords: ["shortcuts", "input sources", "dictation", "text replacement"] }
+        SystemSettingPane { id: "pref:trackpad", name: "Trackpad", url: "x-apple.systempreferences:com.apple.Trackpad-Settings.extension", keywords: ["gestures", "scroll", "tap to click"] }
+        SystemSettingPane { id: "pref:mouse", name: "Mouse", url: "x-apple.systempreferences:com.apple.Mouse-Settings.extension", keywords: ["pointer", "scroll", "tracking"] }
+        SystemSettingPane { id: "pref:users", name: "Users & Groups", url: "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension", keywords: ["account", "login", "admin"] }
+        SystemSettingPane { id: "pref:storage", name: "Storage", url: "x-apple.systempreferences:com.apple.settings.Storage", keywords: ["disk", "space", "cleanup"] }
+        SystemSettingPane { id: "pref:software-update", name: "Software Update", url: "x-apple.systempreferences:com.apple.Software-Update-Settings.extension", keywords: ["macos", "upgrade", "update"] }
+        SystemSettingPane { id: "pref:login-items", name: "Login Items & Extensions", url: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension", keywords: ["startup", "launch", "background"] }
+    ]
+}

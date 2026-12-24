@@ -1,0 +1,497 @@
+namespace app;
+
+/// Dedicated macOS-style Bloodcast Settings window (`WinId.Settings`, 900x640).
+pub fn draw_settings_window(s: BloodcastApp, mut v: ui.View<Msg>) {
+    let dark = is_dark_theme(s.settings.appearance)
+    let root_st = v.style(style_window_root(dark))
+    let side_st = v.style(style_sidebar(dark))
+    let title_st = v.style(style_title(dark))
+    let head_st = v.style(style_heading(dark))
+    let sub_st = v.style(style_subtitle(dark))
+    let trail_st = v.style(style_trailing(dark))
+    let sep_st = v.style(style_separator(dark))
+
+    v.row("settings_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        // Left 232pt Settings navigation sidebar
+        v.scroll("set_side_sc", ui.Box { w: ui.Sizing.fixed(232.0), h: .Fill, style: side_st }) { mut v =>
+            v.col("set_side_col", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("ss_hdr", "Bloodcast Settings", head_st)
+                v.text("ss_sec1", "GENERAL", trail_st)
+                draw_set_tab(mut v, "st_gen", "General", "switch.2", core.IconTint.Gray, SettingsTab.General, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_app", "Appearance", "paintbrush.fill", core.IconTint.Red, SettingsTab.Appearance, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_lch", "Launcher & Favorites", "square.grid.2x2.fill", core.IconTint.Blue, SettingsTab.Launcher, s.settings_tab, dark)
+                v.text("ss_sec2", "FEATURES", trail_st)
+                draw_set_tab(mut v, "st_clp", "Clipboard", "list.clipboard.fill", core.IconTint.Indigo, SettingsTab.Clipboard, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_snp", "Snippets", "curlybraces", core.IconTint.Brown, SettingsTab.Snippets, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_qlk", "Quicklinks", "link", core.IconTint.Blue, SettingsTab.Quicklinks, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_fil", "File Search", "doc.text.magnifyingglass", core.IconTint.Blue, SettingsTab.FileSearch, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_win", "Window Management", "macwindow", core.IconTint.Mint, SettingsTab.WindowManagement, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_ai", "AI & Providers", "sparkles", core.IconTint.Purple, SettingsTab.Ai, s.settings_tab, dark)
+                v.text("ss_sec3", "ADVANCED", trail_st)
+                draw_set_tab(mut v, "st_bkp", "Backup & Restore", "arrow.up.arrow.down.circle.fill", core.IconTint.Cyan, SettingsTab.Backup, s.settings_tab, dark)
+                draw_set_tab(mut v, "st_abt", "About Bloodcast", "info.circle.fill", core.IconTint.Gray, SettingsTab.About, s.settings_tab, dark)
+            }
+        }
+
+        v.col("set_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+
+        // Right detail pane
+        v.scroll("set_detail_sc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0) }) { mut v =>
+            v.col("set_detail", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                match s.settings_tab {
+                    SettingsTab.General => draw_settings_general(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.Appearance => draw_settings_appearance(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.Launcher => draw_settings_launcher(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.Clipboard => draw_settings_clipboard(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.Snippets => draw_settings_snippets(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.Quicklinks => draw_settings_quicklinks(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.FileSearch => draw_settings_files(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.WindowManagement => draw_settings_windows(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.Ai => draw_settings_ai(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.Backup => draw_settings_backup(mut v, s, dark, head_st, title_st, sub_st)
+                    SettingsTab.About => draw_about_screen(mut v, dark, title_st, sub_st)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_set_tab(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    badge: str,
+    tint: core.IconTint,
+    target: SettingsTab,
+    active: SettingsTab,
+    dark: bool,
+) {
+    let st = v.style(style_row(target == active, dark))
+    let title_st = v.style(style_title(dark))
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.on_click(Msg.SelectSettingsTab { tab: target })
+        draw_icon_tile(mut v, "ic", badge, tint)
+        v.text("lbl", label, title_st)
+    }
+}
+
+priv fn draw_settings_general(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("sg_h", "General", head_st)
+    v.col("sg_hk", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.row("hk_top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("t", "Global Launcher Hotkey", title_st)
+                v.text("s", "Summons or hides the floating Bloodcast command palette from any app", sub_st)
+            }
+            draw_keycap(mut v, "hk_cap", s.settings.hotkey, dark)
+        }
+        v.row("hk_presets", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            let presets = core.hotkey_presets()
+            for i in 0u64..presets.len() {
+                let p = presets[i]
+                v.button_styled("hkp_${i}", p, v.style(style_bar_pill(s.settings.hotkey == p, dark)), Msg.SetHotkey { hotkey: p.clone() })
+            }
+        }
+    }
+    v.row("sg_blur", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Auto-Hide on Focus Loss", title_st)
+            v.text("s", "Dismiss the floating palette automatically when clicking outside into another app", sub_st)
+        }
+        v.button_styled("b_blur", if s.settings.hide_on_blur { "Enabled" } else { "Disabled" }, v.style(style_bar_pill(s.settings.hide_on_blur, dark)), Msg.ToggleHideOnBlur)
+    }
+    v.row("sg_paste", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Auto-Paste into Active App", title_st)
+            v.text("s", "Send Cmd+V automatically after picking a Clipboard item, Snippet, or Emoji", sub_st)
+        }
+        v.button_styled("b_paste", if s.settings.auto_paste { "Enabled" } else { "Disabled" }, v.style(style_bar_pill(s.settings.auto_paste, dark)), Msg.ToggleAutoPaste)
+    }
+    v.row("sg_calc", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Inline Calculator", title_st)
+            v.text("s", "Evaluate math, percentages, radix conversions, and units directly in search", sub_st)
+        }
+        v.button_styled("b_calc", if s.settings.calculator_enabled { "Enabled" } else { "Disabled" }, v.style(style_bar_pill(s.settings.calculator_enabled, dark)), Msg.ToggleCalculator)
+    }
+    v.row("sg_sugg", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Show Suggestions", title_st)
+            v.text("s", "Display recently used and recommended commands when the search bar is empty", sub_st)
+        }
+        v.button_styled("b_sugg", if s.settings.show_suggestions { "Enabled" } else { "Disabled" }, v.style(style_bar_pill(s.settings.show_suggestions, dark)), Msg.ToggleSuggestions)
+    }
+    v.row("sg_rank", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Learned Ranking", title_st)
+            v.text("s", "Persisted usage frequency across sessions (${s.usage.len()} tracked items)", sub_st)
+        }
+        v.button_styled("b_rst", "Reset Ranking", v.style(style_secondary_btn(dark)), Msg.ResetLearnedRanking)
+    }
+}
+
+priv fn draw_settings_appearance(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("sa_h", "Appearance", head_st)
+    v.row("sa_thm", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Theme", title_st)
+            v.text("s", "Obsidian glass Dark or crisp Light appearance", sub_st)
+        }
+        v.row("btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+            v.button_styled("th_d", "Dark", v.style(style_bar_pill(s.settings.appearance == core.AppearanceMode.Dark, dark)), Msg.SetAppearance { mode: core.AppearanceMode.Dark })
+            v.button_styled("th_l", "Light", v.style(style_bar_pill(s.settings.appearance == core.AppearanceMode.Light, dark)), Msg.SetAppearance { mode: core.AppearanceMode.Light })
+            v.button_styled("th_s", "System", v.style(style_bar_pill(s.settings.appearance == core.AppearanceMode.System, dark)), Msg.SetAppearance { mode: core.AppearanceMode.System })
+        }
+    }
+    v.row("sa_cmp", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Compact Window Mode", title_st)
+            v.text("s", "Start collapsed to a sleek search bar until you type or press Down", sub_st)
+        }
+        v.button_styled("b_cmp", if s.settings.compact_mode { "Compact" } else { "Expanded" }, v.style(style_bar_pill(s.settings.compact_mode, dark)), Msg.ToggleCompactMode)
+    }
+}
+
+priv fn draw_settings_launcher(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("sl_h", "Launcher, Favorites & Hidden Items", head_st)
+    v.col("sl_fav_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("f_t", "Pinned Favorites (${s.settings.favorites.len()} — bound to Cmd+1..9)", title_st)
+        if s.settings.favorites.is_empty() {
+            v.text("f_e", "No favorites pinned. Press Cmd+K on any launcher row to add one.", sub_st)
+        } else {
+            for i in 0u64..s.settings.favorites.len() {
+                let fid = s.settings.favorites[i]
+                v.row_at("fav_row", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("n", "Cmd+${i + 1u64}  ·  ${fid}", sub_st)
+                    v.button_styled("rm", "Remove", v.style(style_bar_pill(false, dark)), Msg.RemoveFavorite { id: fid.clone() })
+                }
+            }
+        }
+    }
+    v.col("sl_hid_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("h_t", "Hidden from Search (${s.settings.hidden_ids.len()})", title_st)
+        if s.settings.hidden_ids.is_empty() {
+            v.text("h_e", "No hidden entries.", sub_st)
+        } else {
+            for i in 0u64..s.settings.hidden_ids.len() {
+                let hid = s.settings.hidden_ids[i]
+                v.row_at("hid_row", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("n", hid, sub_st)
+                    v.button_styled("uh", "Restore", v.style(style_bar_pill(false, dark)), Msg.UnhideEntry { id: hid.clone() })
+                }
+            }
+        }
+    }
+    let fld_st = v.style(style_form_field(dark))
+    v.col("sl_alias_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("a_t", "Search Aliases (${s.settings.aliases.len()})", title_st)
+        v.text("a_s", "Assign a short keyword (e.g. sf, term, cb) to jump straight to any app or command ID.", sub_st)
+        v.row("a_add", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.field("al_id", "app:/Applications/Safari.app or command:clipboard-history", s.alias_draft_id, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                Msg.AliasDraftId { text: move text }
+            }
+            v.field("al_kw", "alias", s.alias_draft_text, ui.FieldSpec { w: ui.Sizing.fixed(100.0), h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                Msg.AliasDraftText { text: move text }
+            }
+            v.button_styled("al_save", "Add", v.style(style_primary_btn()), Msg.SaveAliasDraft)
+        }
+        let keys = s.settings.aliases.keys_view()
+        for i in 0u64..keys.len() {
+            let k = keys[i]
+            let val = s.settings.aliases.lookup(k) ?? ""
+            v.row_at("al_row", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    draw_keycap(mut v, "k", val, dark)
+                    v.text("id", k, sub_st)
+                }
+                v.button_styled("rm", "Remove", v.style(style_bar_pill(false, dark)), Msg.RemoveAlias { id: k.clone() })
+            }
+        }
+    }
+}
+
+priv fn draw_settings_clipboard(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("sc_h", "Clipboard History", head_st)
+    v.col("sc_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("t", "Stored Clips: ${s.clipboard.items.len()} / ${s.clipboard.max_items}", title_st)
+        v.text("s", "Automatic background macOS pasteboard polling captures new text, links, code, and hex colors every 1.2s.", sub_st)
+        v.button_styled("sc_clr", "Clear All Unpinned Clips", v.style(style_destructive_btn()), Msg.RunMenuAction { kind: MenuActionKind.ClearUnpinnedClips })
+    }
+}
+
+priv fn draw_settings_snippets(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("ssn_h", "Snippets (${s.snippets.snippets.len()})", head_st)
+    v.col("ssn_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("s", "Dynamic placeholders supported: {date}, {time}, {clipboard}, {clipboard:1}, {uuid}, {cursor}, {argument:name}.", sub_st)
+        v.button_styled("ssn_new", "Create New Snippet in Palette", v.style(style_primary_btn()), Msg.RunMenuAction { kind: MenuActionKind.NewSnippet })
+        for i in 0u64..s.snippets.snippets.len() {
+            let sn = s.snippets.snippets[i]
+            v.row_at("ssn_r", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                v.text("n", sn.name, title_st)
+                draw_keycap(mut v, "k", sn.keyword, dark)
+            }
+        }
+    }
+}
+
+priv fn draw_settings_quicklinks(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("sql_h", "Quicklinks (${s.quicklinks.items.len()})", head_st)
+    v.col("sql_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("s", "Quicklinks support web URLs, ~/ local paths, smb:// shares, app deeplinks, and {query} placeholders.", sub_st)
+        v.button_styled("sql_new", "Create New Quicklink in Palette", v.style(style_primary_btn()), Msg.RunMenuAction { kind: MenuActionKind.NewQuicklink })
+        for i in 0u64..s.quicklinks.items.len() {
+            let ql = s.quicklinks.items[i]
+            v.row_at("sql_r", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                v.text("n", ql.name, title_st)
+                v.text("l", ql.link, sub_st)
+            }
+        }
+    }
+}
+
+priv fn draw_settings_files(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("sf_h", "File Search", head_st)
+    v.row("sf_en", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Show Files in Root Launcher", title_st)
+            v.text("s", "Currently indexing ${s.files.len()} files & folders (auto-refreshes every 45s)", sub_st)
+        }
+        v.row("r", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+            v.button_styled("b_reidx", "Reindex Now", v.style(style_secondary_btn(dark)), Msg.ReindexFilesNow)
+            v.button_styled("b_fs", if s.settings.file_search_enabled { "Enabled" } else { "Disabled" }, v.style(style_bar_pill(s.settings.file_search_enabled, dark)), Msg.ToggleFileSearch)
+        }
+    }
+}
+
+priv fn draw_settings_windows(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    let fld_st = v.style(style_form_field(dark))
+    v.text("sw_h", "Window Management (39 Commands, Layouts & Rooms)", head_st)
+    v.row("sw_en", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Enable Window Management Commands", title_st)
+            v.text("s", "Expose all 39 Rectangle-style halves, quarters, thirds, sizing, layouts, and rooms", sub_st)
+        }
+        v.button_styled("b_wm", if s.settings.window_management_enabled { "Enabled" } else { "Disabled" }, v.style(style_bar_pill(s.settings.window_management_enabled, dark)), Msg.ToggleWindowManagement)
+    }
+    v.row("sw_gap", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Window Gap (${s.settings.window_gap} pt)", title_st)
+            v.text("s", "Inset between tiled windows and display edges", sub_st)
+        }
+        v.row("gap_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+            v.button_styled("g0", "0pt", v.style(style_bar_pill(s.settings.window_gap == 0, dark)), Msg.SetWindowGap { gap: 0 })
+            v.button_styled("g6", "6pt", v.style(style_bar_pill(s.settings.window_gap == 6, dark)), Msg.SetWindowGap { gap: 6 })
+            v.button_styled("g8", "8pt", v.style(style_bar_pill(s.settings.window_gap == 8, dark)), Msg.SetWindowGap { gap: 8 })
+            v.button_styled("g12", "12pt", v.style(style_bar_pill(s.settings.window_gap == 12, dark)), Msg.SetWindowGap { gap: 12 })
+        }
+    }
+    v.col("sw_create", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("t", "Create Layout or Room", title_st)
+        v.text("s", "Layouts tile apps side by side; Rooms also hide unrelated apps for deep focus.", sub_st)
+        v.row("fields", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.field("ld_n", "Name (e.g. Coding Split)", s.layout_draft_name, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                Msg.LayoutDraftName { text: move text }
+            }
+            v.field("ld_a1", "Left / Main App", s.layout_draft_app1, ui.FieldSpec { w: ui.Sizing.fixed(135.0), h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                Msg.LayoutDraftApp1 { text: move text }
+            }
+            v.field("ld_a2", "Right App (optional)", s.layout_draft_app2, ui.FieldSpec { w: ui.Sizing.fixed(135.0), h: ui.Sizing.fixed(32.0), style: fld_st }) { move text =>
+                Msg.LayoutDraftApp2 { text: move text }
+            }
+        }
+        v.row("btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+            v.button_styled("ld_add_l", "+ Save Layout", v.style(style_secondary_btn(dark)), Msg.AddSplitLayout)
+            v.button_styled("ld_add_r", "+ Save Room", v.style(style_primary_btn()), Msg.AddFocusRoom)
+        }
+    }
+    v.col("sw_layouts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("t", "Saved Window Layouts (${s.layouts.layouts.len()})", title_st)
+        for i in 0u64..s.layouts.layouts.len() {
+            let l = s.layouts.layouts[i]
+            v.row_at("wl_row", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("n", "${l.name} (${l.slots.len()} slot(s))", sub_st)
+                v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("ap", "Apply", v.style(style_bar_pill(false, dark)), Msg.ApplyLayout { id: l.id })
+                    v.button_styled("dl", "Delete", v.style(style_bar_pill(false, dark)), Msg.DeleteLayout { id: l.id })
+                }
+            }
+        }
+    }
+    v.col("sw_rooms", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("t", "Saved Workspace Rooms (${s.rooms.rooms.len()})", title_st)
+        for i in 0u64..s.rooms.rooms.len() {
+            let r = s.rooms.rooms[i]
+            let is_act = s.rooms.active_room_id == .Some(r.id)
+            v.row_at("wr_row", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("n", "${r.name} (${r.slots.len()} app(s))", sub_st)
+                v.row("acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("en", if is_act { "Active" } else { "Enter" }, v.style(style_bar_pill(is_act, dark)), Msg.EnterRoom { id: r.id })
+                    v.button_styled("dl", "Delete", v.style(style_bar_pill(false, dark)), Msg.DeleteRoom { id: r.id })
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_settings_ai(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    let fld_st = v.style(style_form_field(dark))
+    v.text("sai_h", "AI Providers & Quick AI", head_st)
+    v.col("sai_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("p_lbl", "Active Provider", title_st)
+        v.row("p_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.button_styled("pr_ol", "Ollama", v.style(style_bar_pill(s.settings.ai_config.provider == core.AiProviderKind.Ollama, dark)), Msg.SetAiProvider { provider: core.AiProviderKind.Ollama })
+            v.button_styled("pr_oa", "OpenAI", v.style(style_bar_pill(s.settings.ai_config.provider == core.AiProviderKind.OpenAI, dark)), Msg.SetAiProvider { provider: core.AiProviderKind.OpenAI })
+            v.button_styled("pr_an", "Anthropic", v.style(style_bar_pill(s.settings.ai_config.provider == core.AiProviderKind.Anthropic, dark)), Msg.SetAiProvider { provider: core.AiProviderKind.Anthropic })
+            v.button_styled("pr_or", "OpenRouter", v.style(style_bar_pill(s.settings.ai_config.provider == core.AiProviderKind.OpenRouter, dark)), Msg.SetAiProvider { provider: core.AiProviderKind.OpenRouter })
+            v.button_styled("pr_cu", "Custom", v.style(style_bar_pill(s.settings.ai_config.provider == core.AiProviderKind.Custom, dark)), Msg.SetAiProvider { provider: core.AiProviderKind.Custom })
+        }
+        v.text("m_lbl", "Model ID", sub_st)
+        v.field("ai_mod_f", "llama3.2 / gpt-4o-mini / claude-3-5-sonnet-latest", s.settings.ai_config.model, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+            Msg.SetAiModel { text: move text }
+        }
+        v.text("u_lbl", "Endpoint URL", sub_st)
+        v.field("ai_url_f", "https://api.openai.com/v1/chat/completions", s.settings.ai_config.base_url, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+            Msg.SetAiBaseUrl { text: move text }
+        }
+        v.text("k_lbl", "API Key (session-only; also reads OPENAI_API_KEY / ANTHROPIC_API_KEY env vars)", sub_st)
+        v.field("ai_key_f", "sk-... (never written to portable backup)", s.ai_api_key, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+            Msg.SetAiApiKey { text: move text }
+        }
+    }
+}
+
+priv fn draw_settings_backup(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_st: ui.StyleId, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.text("sb_h", "Backup & Restore", head_st)
+    v.col("sb_card", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: v.style(style_card(dark)) }) { mut v =>
+        v.text("t", "Portable JSON Backup", title_st)
+        v.text("s", "Exports settings, favorites, snippets, quicklinks, notes, custom commands, emoji pins, and calculator history to ${s.config_dir}/backup.json. API keys are never exported.", sub_st)
+        v.row("sb_btns", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+            v.button_styled("sb_exp", "Export Backup Now", v.style(style_primary_btn()), Msg.RunMenuAction { kind: MenuActionKind.ExportBackup })
+            v.button_styled("sb_imp", "Import Backup", v.style(style_secondary_btn(dark)), Msg.RunMenuAction { kind: MenuActionKind.ImportBackup })
+        }
+    }
+}
+
+/// Standalone sibling floating Notes window (`WinId.Notes`, 560x440).
+pub fn draw_notes_window(s: BloodcastApp, mut v: ui.View<Msg>) {
+    let dark = is_dark_theme(s.settings.appearance)
+    let root_st = v.style(style_window_root(dark))
+    let side_st = v.style(style_sidebar(dark))
+    let title_st = v.style(style_title(dark))
+    let sub_st = v.style(style_subtitle(dark))
+    let trail_st = v.style(style_trailing(dark))
+    let sep_st = v.style(style_separator(dark))
+    let fld_st = v.style(style_form_field(dark))
+
+    v.row("notes_win_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        v.col("nw_side", ui.Box { w: ui.Sizing.fixed(185.0), h: .Fill, gap: 6.0, style: side_st }) { mut v =>
+            v.row("nw_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "Notes", v.style(style_heading(dark)))
+                v.button_styled("new", "+", v.style(style_bar_pill(false, dark)), Msg.NotesWinNew)
+            }
+            v.scroll("nw_list_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("nw_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    for i in 0u64..s.notes.notes.len() {
+                        let n = s.notes.notes[i]
+                        let is_sel = s.active_note_id == .Some(n.id)
+                        v.row_at("nwi", i, ui.Box { w: .Fill, h: .Hug, style: v.style(style_row(is_sel, dark)) }) { mut v =>
+                            v.on_click(Msg.NotesWinSelect { id: n.id })
+                            v.text("t", core.derive_note_title(n.body), title_st)
+                        }
+                    }
+                }
+            }
+        }
+        v.col("nw_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+        v.col("nw_ed", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            if s.active_note_id is .Some(aid) {
+                if s.notes.find_by_id(aid) is .Some(doc) {
+                    v.row("nw_top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("nt", core.derive_note_title(doc.body), v.style(style_heading(dark)))
+                        v.button_styled("ndel", "Delete", v.style(style_bar_pill(false, dark)), Msg.NotesWinDelete { id: doc.id })
+                    }
+                    v.field("nw_body", "Write markdown note...", doc.body, ui.FieldSpec { w: .Fill, h: .Fill, style: fld_st }) { move text =>
+                        Msg.NotesWinBodyChanged { text: move text }
+                    }
+                    v.text("nw_ft", "${core.note_word_count(doc.body)} words · ${doc.body.len()} chars · Auto-saved", trail_st)
+                } else {
+                    v.text("nw_none", "Select or create a note.", sub_st)
+                }
+            } else {
+                v.text("nw_empty", "Click + to create your first note.", sub_st)
+            }
+        }
+    }
+}
+
+/// Standalone sibling AI Chat window (`WinId.AiChat`, 880x600).
+pub fn draw_ai_chat_window(s: BloodcastApp, mut v: ui.View<Msg>) {
+    let dark = is_dark_theme(s.settings.appearance)
+    let root_st = v.style(style_window_root(dark))
+    let side_st = v.style(style_sidebar(dark))
+    let title_st = v.style(style_title(dark))
+    let sub_st = v.style(style_subtitle(dark))
+    let trail_st = v.style(style_trailing(dark))
+    let sep_st = v.style(style_separator(dark))
+    let fld_st = v.style(style_form_field(dark))
+
+    v.row("ai_win_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        // Conversation Sidebar
+        v.col("ai_side", ui.Box { w: ui.Sizing.fixed(230.0), h: .Fill, gap: 8.0, style: side_st }) { mut v =>
+            v.row("ais_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "AI Chat", v.style(style_heading(dark)))
+                v.button_styled("new", "+ New", v.style(style_bar_pill(false, dark)), Msg.AiChatNew)
+            }
+            v.scroll("ais_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("ais_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    for i in 0u64..s.ai_chats.conversations.len() {
+                        let c = s.ai_chats.conversations[i]
+                        let is_sel = s.ai_chats.active_id == .Some(c.id)
+                        v.row_at("aic", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_row(is_sel, dark)) }) { mut v =>
+                            v.on_click(Msg.AiChatSelect { id: c.id })
+                            v.text("t", c.title, title_st)
+                            v.button_styled("x", "x", v.style(style_bar_pill(false, dark)), Msg.AiChatDelete { id: c.id })
+                        }
+                    }
+                }
+            }
+            v.button_styled("ais_cfg", "Provider: ${core.ai_provider_label(s.settings.ai_config.provider)}", v.style(style_secondary_btn(dark)), Msg.OpenSettingsWin { tab: SettingsTab.Ai })
+        }
+
+        v.col("ai_div", ui.Box { w: ui.Sizing.fixed(1.0), h: .Fill, style: sep_st }) { mut _v => }
+
+        // Main Chat Transcript & Composer
+        v.col("ai_main", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            v.row("aim_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("m", "${core.ai_provider_label(s.settings.ai_config.provider)} · ${s.settings.ai_config.model}", sub_st)
+                v.text("hint", "Press Send or Enter to chat", trail_st)
+            }
+            v.scroll("aim_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("aim_msgs", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    if s.ai_chats.active_conversation() is .Some(conv) {
+                        for i in 0u64..conv.messages.len() {
+                            let m = conv.messages[i]
+                            let role_lbl = match m.role {
+                                core.ChatRole.User => "You"
+                                core.ChatRole.Assistant => "Bloodcast AI"
+                                core.ChatRole.System => "System"
+                            }
+                            v.col_at("msg", i, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: v.style(style_card(dark)) }) { mut v =>
+                                v.text("r", role_lbl, trail_st)
+                                v.text("c", m.content, title_st)
+                            }
+                        }
+                    } else {
+                        v.text("no_conv", "Start a new conversation on the left.", sub_st)
+                    }
+                }
+            }
+            v.row("aim_comp", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.field("ai_in", "Message Bloodcast AI...", s.ai_chat_input, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(38.0), style: fld_st }) { move text =>
+                    Msg.AiChatInputChanged { text: move text }
+                }
+                v.button_styled("ai_send", "Send", v.style(style_primary_btn()), Msg.AiChatSend)
+            }
+        }
+    }
+}

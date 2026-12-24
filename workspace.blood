@@ -1,0 +1,9 @@
+Workspace {
+    members: [
+        "pkg/processio"
+        "pkg/calc"
+        "pkg/fileindex"
+        "pkg/core"
+        "app"
+    ]
+}

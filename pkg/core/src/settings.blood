@@ -1,0 +1,210 @@
+namespace core;
+
+/// Theme appearance preference.
+@derive(Copy, Eq, std.Json)
+pub enum AppearanceMode {
+    System
+    Dark
+    Light
+}
+
+/// Escape key dismissal behavior.
+@derive(Copy, Eq, std.Json)
+pub enum EscapeBehavior {
+    StepBack
+    CloseAndPopToRoot
+}
+
+/// Portable user preferences persisted to `settings.json` (zero secrets/capabilities).
+@derive(std.Json, Eq)
+pub struct Settings {
+    pub appearance: AppearanceMode
+    pub hotkey: str
+    pub compact_mode: bool
+    pub show_suggestions: bool
+    pub escape_behavior: EscapeBehavior
+    pub clipboard_history_limit: u64
+    pub file_search_enabled: bool
+    pub calculator_enabled: bool
+    pub window_management_enabled: bool
+    pub window_gap: i64
+    pub auto_paste: bool = true
+    pub hide_on_blur: bool = true
+    pub ai_config: AiConfig
+    pub favorites: Vec<str>
+    pub hidden_ids: Vec<str>
+    pub aliases: Map<str, str>
+}
+
+/// Decoded macOS global hotkey keycode + modifier flags (pure, independent of `ui`).
+@derive(Copy, Eq)
+pub struct HotkeySpec {
+    pub key_code: u64
+    pub cmd: bool
+    pub opt: bool
+    pub ctrl: bool
+    pub shift: bool
+}
+
+/// Curated safe macOS global hotkey presets (avoiding Spotlight's Command+Space by default).
+pub fn hotkey_presets() -> Vec<str> {
+    [
+        "Option+Space"
+        "Control+Space"
+        "Option+Command+Space"
+        "Shift+Option+Space"
+        "Control+Option+Space"
+    ]
+}
+
+/// Parse a human-readable hotkey string (e.g. `"Option+Space"`, `"Control+Option+Space"`).
+pub fn parse_hotkey(label: str) -> HotkeySpec {
+    let folded = ascii_fold(label)
+    let cmd = folded.contains("command") || folded.contains("cmd")
+    let opt = folded.contains("option") || folded.contains("opt") || folded.contains("alt")
+    let ctrl = folded.contains("control") || folded.contains("ctrl")
+    let shift = folded.contains("shift")
+    // Default safely to Option+Space if no modifier is present
+    let has_mod = cmd || opt || ctrl || shift
+    HotkeySpec {
+        key_code: 49u64
+        cmd: cmd
+        opt: if has_mod { opt } else { true }
+        ctrl: ctrl
+        shift: shift
+    }
+}
+
+pub fn Settings.defaults() -> Settings {
+    Settings {
+        appearance: AppearanceMode.Dark
+        hotkey: "Option+Space"
+        compact_mode: false
+        show_suggestions: true
+        escape_behavior: EscapeBehavior.StepBack
+        clipboard_history_limit: 200u64
+        file_search_enabled: true
+        calculator_enabled: true
+        window_management_enabled: true
+        window_gap: 8
+        auto_paste: true
+        hide_on_blur: true
+        ai_config: AiConfig.defaults()
+        favorites: [
+            command_id_str(CommandID.ClipboardHistory)
+            command_id_str(CommandID.SearchEmoji)
+            command_id_str(CommandID.SearchFiles)
+            command_id_str(CommandID.SearchQuicklinks)
+        ]
+        hidden_ids: []
+        aliases: Map.new()
+    }
+}
+
+pub fn Settings.set_alias(mut s: Settings, id: str, alias: str) {
+    let trimmed = alias.trim()
+    if trimmed.is_empty() {
+        let _ = s.aliases.remove(id)
+    } else {
+        s.aliases.insert(id.clone(), move trimmed)
+    }
+}
+
+pub fn Settings.remove_alias(mut s: Settings, id: str) {
+    let _ = s.aliases.remove(id)
+}
+
+pub fn Settings.toggle_favorite(mut s: Settings, id: str) -> bool {
+    let kept: Vec<str> = []
+    let existed = false
+    for f in s.favorites {
+        if f == id {
+            existed = true
+        } else {
+            kept.push(f.clone())
+        }
+    }
+    if existed {
+        s.favorites = move kept
+        false
+    } else {
+        kept.push(id.clone())
+        s.favorites = move kept
+        true
+    }
+}
+
+pub fn Settings.toggle_hidden(mut s: Settings, id: str) -> bool {
+    let kept: Vec<str> = []
+    let existed = false
+    for h in s.hidden_ids {
+        if h == id {
+            existed = true
+        } else {
+            kept.push(h.clone())
+        }
+    }
+    if existed {
+        s.hidden_ids = move kept
+        false
+    } else {
+        kept.push(id.clone())
+        s.hidden_ids = move kept
+        true
+    }
+}
+
+pub fn save_settings(settings: Settings, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    let raw = std.json.encode(settings)
+    let pretty = try {
+        std.json.format_pretty(raw)?
+    } catch {
+        std.json.Bad { .. } => raw
+    }
+    std.sys.write_text(path, pretty)?
+}
+
+pub fn load_settings(path: str) -> Settings needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return Settings.defaults()
+        std.Malformed { .. } => return Settings.defaults()
+    }
+    try {
+        std.json.decode<Settings>(text)?
+    } catch {
+        std.json.Bad { .. } => Settings.defaults()
+    }
+}
+
+@derive(std.Json)
+priv struct UsageFile {
+    pub counts: Map<str, u64>
+}
+
+/// Persist learned launcher usage frequencies to disk (`usage.json`).
+pub fn save_usage(usage: Map<str, u64>, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_parent_dir(path)?
+    let out: Map<str, u64> = Map.new()
+    usage.for_each { k, v =>
+        out.insert(k.clone(), v)
+    }
+    std.sys.write_text(path, std.json.encode(UsageFile { counts: move out }))?
+}
+
+/// Load learned launcher usage frequencies from disk (returns empty map if absent/corrupt).
+pub fn load_usage(path: str) -> Map<str, u64> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return Map.new()
+        std.Malformed { .. } => return Map.new()
+    }
+    try {
+        std.json.decode<UsageFile>(text)?.counts
+    } catch {
+        std.json.Bad { .. } => Map.new()
+    }
+}
