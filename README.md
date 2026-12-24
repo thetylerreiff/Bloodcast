@@ -38,19 +38,20 @@ Measured on **Apple M4 Max** (48 GB RAM, macOS 27.3) comparing **Bloodcast `0.1.
 
 | Metric | Bloodcast `0.1.0` | Raycast `2.18.1.0` | Delta |
 | --- | ---: | ---: | ---: |
-| **App bundle on disk** | **3.48 MB** | 281.84 MB | **81× smaller** |
-| **Main executable** | **2.94 MB** | 17.57 MB | **6.0× smaller** |
+| **App bundle on disk** | **3.53 MB** | 281.84 MB | **80× smaller** |
+| **Main executable** | **2.99 MB** | 17.57 MB | **5.9× smaller** |
 | **Files inside `.app`** | **4** | 1,346 | **336× fewer** |
-| **Linked dynamic libraries** | **14** | 95 | **6.8× fewer** |
+| **Linked dynamic libraries** | **15** | 95 | **6.3× fewer** |
 | **Embedded frameworks** | **0** | 3 | — |
-| **Cold launch to first window** *(median of 5)* | **333 ms** *(best 308 ms)* | 799 ms *(best 768 ms)* | **2.4× faster** |
+| **Cold launch to first window** *(median of 5)* | **333 ms** *(best 299 ms)* | 841 ms *(best 819 ms)* | **2.5× faster** |
 | **Processes spawned** | **1** | 3 | **3× fewer** |
-| **Threads** *(settled idle)* | **7** | 50 | **7.1× fewer** |
-| **Resident memory (RSS)** *(settled idle)* | **109.8 MB** | 173.0 MB | **37% lower** |
-| **Idle CPU** *(5s settled window)* | **0.79%** | 1.54% | **1.9× lower** |
-| **macOS `footprint`** *(incl. Metal GPU textures)* | 300.0 MB* | **49.0 MB** | — |
+| **Threads** *(settled idle)* | **7** | 49 | **7.0× fewer** |
+| **Resident memory (RSS)** *(settled idle)* | **99.2 MB** | 173.4 MB | **43% lower** |
+| **CPU heap (`Malloc` dirty)** | **17.3 MB** | — | — |
+| **Idle CPU** *(5s settled window)* | **0.99%** | 1.34% | **1.4× lower** |
+| **macOS `footprint`** *(incl. Metal GPU textures)* | 287.0 MB* | **45.6 MB** | — |
 
-*\*Transparency note: Blood's `pkg/ui` (`0.0.19`) Metal renderer allocates ~231 MB of `Owned physical footprint (unmapped) (graphics)` for its GPU glyph/icon atlases and glass vibrancy surfaces (of which ~112 MB is marked reclaimable by macOS). Raycast uses system-shared AppKit/dyld pages that appear in RSS (173 MB) rather than private `footprint`.*
+*\*Transparency note: Bloodcast's own CPU heap (`Malloc`) is only **17.3 MB** (~55 MB total CPU-mapped dirty memory). The remaining ~231 MB of `footprint` is `Owned physical footprint (unmapped) (graphics)` allocated by Blood `0.0.19`'s `pkg/ui` Metal renderer for GPU glyph/icon atlases and glass surfaces (of which ~104 MB is marked reclaimable by macOS). Raycast uses system-shared AppKit/dyld pages that appear in RSS (173 MB) rather than private `footprint`.*
 
 ### Core Engine Microbenchmarks (`blood bench`, `-O3`)
 

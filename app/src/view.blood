@@ -83,19 +83,19 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
     let host = ui.key("palette_stack").child("palette_body").child("screen_host")
     match s.palette.mode {
         core.PaletteMode.Launcher => {
-            let ranked = launcher_rows(s)
+            let ranked_len = launcher_ranked_len(s)
             let file_hits = launcher_file_hits(s)
-            let total = ranked.len() + file_hits.len()
+            let total = ranked_len + file_hits.len()
             let scroll_id = host.child("launcher_scroll")
             let list_id = scroll_id.child("launcher_list")
             if total == 0u64 {
                 return .Some(ScrollTarget { scroll_id, list_id, row_id: ui.Id.none(), at_top: true })
             }
             let sel = s.palette.clamped_selection(total)
-            let row_id = if sel < ranked.len() {
+            let row_id = if sel < ranked_len {
                 list_id.child("lr").index(sel)
             } else {
-                list_id.child("lf").index(sel - ranked.len())
+                list_id.child("lf").index(sel - ranked_len)
             }
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
@@ -481,9 +481,10 @@ priv fn draw_launcher_body(
                 }
             }
 
-            let ranked = launcher_rows(s)
+            let fallback_ranked: Vec<core.RankedEntry> = if s.ranked_cache_valid { [] } else { launcher_rows(s) }
+            let ranked_len = if s.ranked_cache_valid { s.ranked_cache.len() } else { fallback_ranked.len() }
             let file_hits = launcher_file_hits(s)
-            let total = ranked.len() + file_hits.len()
+            let total = ranked_len + file_hits.len()
             if total == 0u64 {
                 v.text("empty_l", "No matching apps, commands, or files.", sub_st)
                 return
@@ -494,8 +495,20 @@ priv fn draw_launcher_body(
             let sel_st = v.style(style_row(true, dark))
             let last_sec = ""
 
-            for i in 0u64..ranked.len() {
-                let row = ranked[i]
+            // Sliding render window (up to 28 rows around `sel`) avoids rasterizing 100+ offscreen app icons on frame 1
+            let win_size: u64 = 28u64
+            let win_start: u64 = if ranked_len <= win_size || sel < 20u64 {
+                0u64
+            } else if sel >= ranked_len {
+                ranked_len - win_size
+            } else {
+                let centered = sel - 14u64
+                if centered + win_size > ranked_len { ranked_len - win_size } else { centered }
+            }
+            let win_end: u64 = if win_start + win_size > ranked_len { ranked_len } else { win_start + win_size }
+
+            for i in win_start..win_end {
+                let row = if s.ranked_cache_valid { s.ranked_cache[i] } else { fallback_ranked[i] }
                 if row.section != last_sec {
                     last_sec = row.section.clone()
                     v.row_at("sec", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(2.0, 5.0) }) { mut v =>
@@ -531,12 +544,18 @@ priv fn draw_launcher_body(
                 }
             }
 
+            if win_end < ranked_len {
+                v.row("more_rows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
+                    v.text("mr_t", "Showing ${win_start + 1u64}-${win_end} of ${ranked_len} results — keep pressing Down or type to filter", trail_st)
+                }
+            }
+
             if !file_hits.is_empty() {
                 v.row("sec_files", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(2.0, 5.0) }) { mut v =>
                     v.text("shf", "Files", sec_st)
                 }
                 for j in 0u64..file_hits.len() {
-                    let idx = ranked.len() + j
+                    let idx = ranked_len + j
                     let f = file_hits[j]
                     let st = if idx == sel { sel_st } else { row_st }
                     v.row_at("lf", j, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>

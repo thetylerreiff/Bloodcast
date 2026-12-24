@@ -23,7 +23,7 @@ pub fn describe_shell(s: BloodcastApp, mut sh: ui.app.Shell<WinId, Msg>) {
         theme: theme
         motion: ui.MotionPref.Full
         screen_share_private: false
-        capacity: 1024u64
+        capacity: 256u64
     }
     sh.window_with(WinId.Palette, "Bloodcast", pal_spec)
     sh.on_close(Msg.HidePalette)
@@ -197,6 +197,7 @@ priv fn bootstrap_app() -> BloodcastApp needs { std.sys.Env, std.sys.Fs, std.sys
         std.path.join(home, "Applications")
     ]
     app_state.installed_apps = core.discover_apps(app_dirs.view_of())
+    refresh_launcher_cache(mut app_state)
 
     app_state
 }
@@ -333,6 +334,7 @@ priv fn drain_os_actions(mut s: BloodcastApp, host: u64) needs { std.sys.Env, st
                     }
                 }
                 s.apple_shortcuts = discover_macos_shortcuts()
+                refresh_launcher_cache(mut s)
                 let fresh = fileindex.FileIndex.new()
                 let ignore = fileindex.IgnoreList.defaults(s.home_dir)
                 fileindex.crawl_dir(mut fresh, std.path.join(s.home_dir, "Desktop"), ignore, 2u64)
@@ -566,9 +568,9 @@ priv fn apply_palette_glass(host: u64, dark: bool) needs { ui.WindowHost } {
         return
     }
     let knobs = ui.GlassKnobs {
-        glass_opacity: 0.85
-        frost_opacity: 0.35
-        tint_alpha: if dark { 0.45 } else { 0.55 }
+        glass_opacity: 0.88
+        frost_opacity: 0.0
+        tint_alpha: if dark { 0.60 } else { 0.66 }
         corner_radius: 20.0
         tint_rgb: if dark { 0x0E0E11u32 } else { 0xF8F7F8u32 }
         style: ui.GlassStyle.Regular

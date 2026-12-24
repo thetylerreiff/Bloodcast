@@ -346,6 +346,8 @@ pub struct BloodcastApp {
     pub live_date_iso: str
     pub live_time_hms: str
     pub live_uuid: str
+    pub ranked_cache: Vec<core.RankedEntry>
+    pub ranked_cache_valid: bool
     pub alias_draft_id: str
     pub alias_draft_text: str
     pub app_hk_draft_target: str
@@ -462,6 +464,8 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         live_date_iso: "2026-12-24"
         live_time_hms: "12:00:00"
         live_uuid: core.format_uuid_v4(0x5241_4e44_4f4d_3031u64, 0x424c_4f4f_4443_4153u64)
+        ranked_cache: []
+        ranked_cache_valid: false
         alias_draft_id: ""
         alias_draft_text: ""
         app_hk_draft_target: ""
@@ -539,8 +543,41 @@ pub fn active_color(s: BloodcastApp) -> Option<core.ColorPreview> {
     core.parse_color_query(s.palette.query)
 }
 
-/// Compute ranked launcher entries for the current query.
+/// Recompute and store `s.ranked_cache` so draw/scroll/footer paths avoid per-frame catalog cloning.
+pub fn refresh_launcher_cache(mut s: BloodcastApp) {
+    let entries = all_launcher_entries(s)
+    s.ranked_cache = core.rank_entries_full(
+        entries.view_of(),
+        s.palette.query,
+        s.settings.favorites.view_of(),
+        s.settings.hidden_ids.view_of(),
+        s.settings.aliases,
+        s.usage,
+        s.home_dir,
+        core.RankOptions {
+            show_suggestions: s.settings.show_suggestions
+            ai_enabled: s.settings.ai_config.enabled
+            file_search_enabled: s.settings.file_search_enabled
+        },
+    )
+    s.ranked_cache_valid = true
+}
+
+/// Compute ranked launcher entries for the current query (uses cached results when warm).
 pub fn launcher_rows(s: BloodcastApp) -> Vec<core.RankedEntry> {
+    if s.ranked_cache_valid {
+        let out: Vec<core.RankedEntry> = []
+        for r in s.ranked_cache {
+            out.push(core.RankedEntry {
+                entry: clone_app_entry(r.entry)
+                score: r.score
+                favorite_slot: r.favorite_slot
+                section: r.section.clone()
+                alias_chip: r.alias_chip.clone()
+            })
+        }
+        return out
+    }
     let entries = all_launcher_entries(s)
     core.rank_entries_full(
         entries.view_of(),
@@ -556,6 +593,11 @@ pub fn launcher_rows(s: BloodcastApp) -> Vec<core.RankedEntry> {
             file_search_enabled: s.settings.file_search_enabled
         },
     )
+}
+
+/// Fast borrowed count of ranked launcher rows without cloning.
+pub fn launcher_ranked_len(s: BloodcastApp) -> u64 {
+    if s.ranked_cache_valid { s.ranked_cache.len() } else { launcher_rows(s).len() }
 }
 
 /// Compute inline file hits shown in root launcher results.
@@ -601,7 +643,7 @@ pub fn filtered_menu_items(s: BloodcastApp) -> Vec<str> {
 /// Count selectable rows for the active screen mode.
 pub fn current_row_count(s: BloodcastApp) -> u64 {
     match s.palette.mode {
-        core.PaletteMode.Launcher => launcher_rows(s).len() + launcher_file_hits(s).len()
+        core.PaletteMode.Launcher => launcher_ranked_len(s) + launcher_file_hits(s).len()
         core.PaletteMode.Clipboard => s.clipboard.search(s.palette.query, s.clip_filter).len()
         core.PaletteMode.CalculatorHistory => s.calc_history.search(s.palette.query).len()
         core.PaletteMode.Emoji => s.emoji.search(s.palette.query, s.emoji_category).len()
@@ -621,8 +663,8 @@ pub fn current_row_count(s: BloodcastApp) -> u64 {
 pub fn primary_action_label(s: BloodcastApp) -> str {
     match s.palette.mode {
         core.PaletteMode.Launcher => {
-            let ranked = launcher_rows(s)
-            if ranked.is_empty() {
+            let ranked_len = launcher_ranked_len(s)
+            if ranked_len == 0u64 {
                 if active_calc(s).is_some() {
                     return "Copy Answer"
                 }
@@ -631,13 +673,14 @@ pub fn primary_action_label(s: BloodcastApp) -> str {
                 }
             }
             let hits = launcher_file_hits(s)
-            let total = ranked.len() + hits.len()
+            let total = ranked_len + hits.len()
             if total == 0u64 {
                 return "Open"
             }
             let sel = s.palette.clamped_selection(total)
-            if sel < ranked.len() {
-                match ranked[sel].entry.kind {
+            if sel < ranked_len {
+                let kind = if s.ranked_cache_valid { s.ranked_cache[sel].entry.kind } else { launcher_rows(s)[sel].entry.kind }
+                match kind {
                     core.EntryKind.Application => "Open Application"
                     core.EntryKind.SystemSetting => "Open Setting"
                     core.EntryKind.SystemAction => "Run Action"
@@ -1736,6 +1779,25 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
 
 /// Pure state transition function driving both the live GUI and headless tests.
 pub fn update_state(mut s: BloodcastApp, move msg: Msg) -> bool {
+    let keep_cache = match msg {
+        Msg.MoveUp | Msg.MoveDown | Msg.SelectRow { index: _ } | Msg.FocusSearch | Msg.PollClipboardTick
+        | Msg.ToggleActionsMenu | Msg.ToggleAppMenu | Msg.CloseMenu | Msg.MenuQueryChanged { text: _ }
+        | Msg.PaletteWindowChanged { focused: _ } | Msg.HidePalette | Msg.TogglePaletteVisibility
+        | Msg.OpenSettingsWin { tab: _ } | Msg.CloseSettingsWin | Msg.SelectSettingsTab { tab: _ }
+        | Msg.OpenNotesWin | Msg.CloseNotesWin | Msg.OpenAiChatWin | Msg.CloseAiChatWin => true
+        _ => false
+    }
+    let quit = update_state_inner(mut s, move msg)
+    if !keep_cache {
+        s.ranked_cache_valid = false
+    }
+    if !s.ranked_cache_valid && s.palette.mode == core.PaletteMode.Launcher {
+        refresh_launcher_cache(mut s)
+    }
+    quit
+}
+
+priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
     match move msg {
         Msg.QueryChanged { text } => {
             s.palette.set_query(text)
