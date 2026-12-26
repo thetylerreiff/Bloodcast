@@ -213,8 +213,7 @@ pub fn SnippetsStore.find_by_id(store: SnippetsStore, id: u64) -> Option<Snippet
 }
 
 pub fn save_snippets(store: SnippetsStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_snippets(path: str) -> SnippetsStore needs { std.sys.Fs } {

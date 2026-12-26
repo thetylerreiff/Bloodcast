@@ -316,8 +316,7 @@ priv fn clone_layout(l: WindowLayout) -> WindowLayout {
 }
 
 pub fn save_layouts(store: WindowLayoutStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_layouts(path: str) -> WindowLayoutStore needs { std.sys.Fs } {
@@ -426,8 +425,7 @@ priv fn clone_room(r: WindowRoom) -> WindowRoom {
 }
 
 pub fn save_rooms(store: RoomStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_rooms(path: str) -> RoomStore needs { std.sys.Fs } {

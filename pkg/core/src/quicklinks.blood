@@ -256,8 +256,7 @@ pub fn QuicklinkStore.find_by_id(store: QuicklinkStore, id: u64) -> Option<Quick
 }
 
 pub fn save_quicklinks(store: QuicklinkStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_quicklinks(path: str) -> QuicklinkStore needs { std.sys.Fs } {

@@ -348,8 +348,7 @@ pub fn EmojiStore.search(store: EmojiStore, query: str, category: EmojiCategory)
 }
 
 pub fn save_emoji_store(store: EmojiStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_emoji_store(path: str) -> EmojiStore needs { std.sys.Fs } {

@@ -126,8 +126,7 @@ pub fn NotesStore.find_by_id(store: NotesStore, id: u64) -> Option<NoteDocument>
 }
 
 pub fn save_notes(store: NotesStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_notes(path: str) -> NotesStore needs { std.sys.Fs } {

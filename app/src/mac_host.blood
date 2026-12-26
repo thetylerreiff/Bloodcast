@@ -1,0 +1,60 @@
+namespace app;
+
+/// Native macOS host integration service (linked from `app/native/mac_host.m`):
+/// single-instance guard, menu bar NSStatusItem, wakeup pipe, Launch at Login, and Keychain.
+extern service MacHost {
+    fn single_instance_check() -> u64 = "bloodcast_mac_single_instance_check"
+    fn wake_fd() -> i32 = "bloodcast_mac_wake_fd"
+    fn poll_action() -> u64 = "bloodcast_mac_poll_action"
+    fn status_item_init() -> u64 = "bloodcast_mac_status_item_init"
+    fn status_item_set_hyper(label: [u8]) -> u64 = "bloodcast_mac_status_item_set_hyper"
+    fn login_item_status() -> u64 = "bloodcast_mac_login_item_status"
+    fn login_item_set(enable: u64) -> u64 = "bloodcast_mac_login_item_set"
+    fn keychain_set(account: [u8], secret: [u8]) -> u64 = "bloodcast_mac_keychain_set"
+    fn keychain_get(account: [u8], mut out: [u8]) -> u64 = "bloodcast_mac_keychain_get"
+    fn keychain_delete(account: [u8]) -> u64 = "bloodcast_mac_keychain_delete"
+}
+
+/// Safe UTF-8 wrapper for loading an AI API key from macOS Keychain.
+pub fn keychain_read_str(account: str) -> Option<str> needs { MacHost } {
+    if account.is_empty() {
+        return .None
+    }
+    let acct = std.bytes.Bytes.with_capacity(account.len())
+    acct.push_str(account)
+    let buf = std.bytes.Bytes.zeroed(1024u64)
+    let n = MacHost.keychain_get(acct.view_of(), mut buf.slice_mut(0u64, 1024u64))
+    if n == 0u64 {
+        return .None
+    }
+    buf.truncate(n)
+    let val = try {
+        buf.to_str()?
+    } catch {
+        std.Malformed { .. } => return .None
+    }
+    if val.is_empty() { .None } else { .Some(move val) }
+}
+
+/// Safe UTF-8 wrapper for storing (or removing, if empty) an AI API key in macOS Keychain.
+pub fn keychain_write_str(account: str, secret: str) -> bool needs { MacHost } {
+    if account.is_empty() {
+        return false
+    }
+    let acct = std.bytes.Bytes.with_capacity(account.len())
+    acct.push_str(account)
+    let trimmed = secret.trim()
+    if trimmed.is_empty() {
+        return MacHost.keychain_delete(acct.view_of()) != 0u64
+    }
+    let val = std.bytes.Bytes.with_capacity(trimmed.len())
+    val.push_str(trimmed)
+    MacHost.keychain_set(acct.view_of(), val.view_of()) != 0u64
+}
+
+/// Update the native macOS menu bar item's Hyper Key status label.
+pub fn status_item_update_hyper(label: str) needs { MacHost } {
+    let raw = std.bytes.Bytes.with_capacity(label.len())
+    raw.push_str(label)
+    let _ = MacHost.status_item_set_hyper(raw.view_of())
+}

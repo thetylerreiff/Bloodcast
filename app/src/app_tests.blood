@@ -371,3 +371,29 @@ test "headless GPU runner renders palette screens overlays and all sibling windo
         assert runner.next(mut state, describe_shell, draw_window, on_message)
     }
 }
+
+test "launch at login, keychain AI actions, and mac host wakeup dispatch cleanly" {
+    let s = BloodcastApp.seeded("/Users/test", "/Users/test/.config/bloodcast")
+
+    let _ = update_state(mut s, Msg.ToggleLaunchAtLogin)
+    assert s.pending_actions.contains(OsAction.ToggleLaunchAtLogin)
+    s.pending_actions.clear()
+
+    let _ = update_state(mut s, Msg.SetAiProvider { provider: core.AiProviderKind.Anthropic })
+    assert s.pending_actions.contains(OsAction.SaveSettings)
+    assert s.pending_actions.contains(OsAction.LoadAiApiKeyFromKeychain)
+    s.pending_actions.clear()
+
+    let _ = update_state(mut s, Msg.SetAiApiKey { text: "sk-ant-test" })
+    let _ = update_state(mut s, Msg.SaveAiApiKey)
+    assert s.pending_actions.contains(OsAction.SaveAiApiKeyToKeychain)
+    s.pending_actions.clear()
+
+    let _ = update_state(mut s, Msg.ClearAiApiKey)
+    assert s.ai_api_key.is_empty()
+    assert s.pending_actions.contains(OsAction.ClearAiApiKeyFromKeychain)
+    s.pending_actions.clear()
+
+    let _ = update_state(mut s, Msg.MacHostEvent)
+    assert s.pending_actions.contains(OsAction.PollMacHost)
+}

@@ -241,7 +241,7 @@ pub fn save_clipboard(store: ClipboardStore, path: str) needs { std.sys.Fs } fai
         std.sys.Fs.make_dir_all(dir)?
     }
     let encoded = std.json.encode(store)
-    std.sys.write_text(path, encoded)?
+    write_text_atomic(path, encoded)?
 }
 
 pub fn load_clipboard(path: str) -> ClipboardStore needs { std.sys.Fs } {

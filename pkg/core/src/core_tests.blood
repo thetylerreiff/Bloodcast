@@ -278,5 +278,17 @@ test "hotkey parser uuid v4 formatter and usage layout room persistence" {
         let loaded_rooms = load_rooms("/cfg/rooms.json")
         assert loaded_rooms.enter(rid).is_some()
         assert loaded_rooms.active_room_id == .Some(rid)
+
+        // Atomic write overwrites cleanly without corrupting existing config files
+        write_text_atomic("/cfg/atomic.json", "{\"v\":1}")?
+        assert std.sys.Fs.read_text("/cfg/atomic.json")? == "{\"v\":1}"
+        write_text_atomic("/cfg/atomic.json", "{\"v\":2}")?
+        assert std.sys.Fs.read_text("/cfg/atomic.json")? == "{\"v\":2}"
     }
+
+    assert ai_keychain_account(AiProviderKind.OpenAI) == "ai-key-openai"
+    assert ai_keychain_account(AiProviderKind.Anthropic) == "ai-key-anthropic"
+    assert ai_keychain_account(AiProviderKind.OpenRouter) == "ai-key-openrouter"
+    assert ai_keychain_account(AiProviderKind.Custom) == "ai-key-custom"
+    assert ai_keychain_account(AiProviderKind.Ollama).is_empty()
 }

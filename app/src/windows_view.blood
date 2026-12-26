@@ -134,6 +134,25 @@ priv fn draw_settings_general(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, 
             }
         }
     }
+    v.row("sg_login", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
+        v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", "Launch at Login", title_st)
+            let login_sub = if s.launch_at_login_status == 2u64 {
+                "Approval needed in System Settings -> General -> Login Items"
+            } else {
+                "Start Bloodcast automatically in the menu bar when you sign in to macOS"
+            }
+            v.text("s", login_sub, sub_st)
+        }
+        let login_lbl = if s.launch_at_login_status == 1u64 {
+            "Enabled"
+        } else if s.launch_at_login_status == 2u64 {
+            "Needs Approval"
+        } else {
+            "Disabled"
+        }
+        v.button_styled("b_login", login_lbl, v.style(style_bar_pill(s.launch_at_login_status == 1u64, dark)), Msg.ToggleLaunchAtLogin)
+    }
     v.row("sg_blur", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
         v.col("l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
             v.text("t", "Auto-Hide on Focus Loss", title_st)
@@ -421,9 +440,30 @@ priv fn draw_settings_ai(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, head_
         v.field("ai_url_f", "https://api.openai.com/v1/chat/completions", s.settings.ai_config.base_url, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
             Msg.SetAiBaseUrl { text: move text }
         }
-        v.text("k_lbl", "API Key (session-only; also reads OPENAI_API_KEY / ANTHROPIC_API_KEY env vars)", sub_st)
-        v.field("ai_key_f", "sk-... (never written to portable backup)", s.ai_api_key, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
+        v.row("k_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("k_lbl", "API Key (encrypted in macOS Keychain; never exported to backup)", sub_st)
+            let key_badge = if s.settings.ai_config.provider == core.AiProviderKind.Ollama {
+                "Local (No Key)"
+            } else if s.ai_key_in_keychain {
+                "Saved in Keychain"
+            } else if !s.ai_api_key.trim().is_empty() {
+                "Unsaved / Env"
+            } else {
+                "Not Set"
+            }
+            draw_keycap(mut v, "k_st", key_badge, dark)
+        }
+        v.field("ai_key_f", "sk-... (stored in macOS Keychain)", s.ai_api_key, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(34.0), style: fld_st }) { move text =>
             Msg.SetAiApiKey { text: move text }
+        }
+        if s.settings.ai_config.provider != core.AiProviderKind.Ollama {
+            v.row("k_acts", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("k_msg", if s.ai_key_status_msg.is_empty() { "Also falls back to OPENAI_API_KEY / ANTHROPIC_API_KEY / OPENROUTER_API_KEY" } else { s.ai_key_status_msg }, sub_st)
+                v.row("k_btns", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.button_styled("k_clr", "Clear Key", v.style(style_secondary_btn(dark)), Msg.ClearAiApiKey)
+                    v.button_styled("k_sav", "Save to Keychain", v.style(style_primary_btn()), Msg.SaveAiApiKey)
+                }
+            }
         }
     }
 }

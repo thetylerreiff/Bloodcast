@@ -24,7 +24,7 @@ pub fn save_backup(bundle: BackupBundle, path: str) needs { std.sys.Fs } fails {
     } catch {
         std.json.Bad { .. } => raw
     }
-    std.sys.write_text(path, pretty)?
+    write_text_atomic(path, pretty)?
 }
 
 pub fn load_backup(path: str) -> BackupBundle needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {

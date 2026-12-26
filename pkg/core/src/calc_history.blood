@@ -69,8 +69,7 @@ pub fn CalcHistoryStore.search(store: CalcHistoryStore, query: str) -> Vec<CalcH
 }
 
 pub fn save_calc_history(store: CalcHistoryStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_calc_history(path: str) -> CalcHistoryStore needs { std.sys.Fs } {

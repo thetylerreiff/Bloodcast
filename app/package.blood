@@ -9,11 +9,20 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["bloodcast_hyper_*"]
+        symbols: ["bloodcast_hyper_*", "bloodcast_mac_*"]
         macos: Link {
-            c_sources: ["native/hyper_mac.m"]
+            c_sources: ["native/hyper_mac.m", "native/mac_host.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["CoreGraphics", "ApplicationServices", "CoreFoundation"]
+            frameworks: [
+                "AppKit"
+                "Carbon"
+                "Foundation"
+                "CoreGraphics"
+                "ApplicationServices"
+                "CoreFoundation"
+                "ServiceManagement"
+                "Security"
+            ]
         }
     } }
 }

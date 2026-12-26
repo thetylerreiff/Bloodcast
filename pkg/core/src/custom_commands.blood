@@ -146,8 +146,7 @@ pub fn CustomCommandStore.search(store: CustomCommandStore, query: str) -> Vec<C
 }
 
 pub fn save_custom_commands(store: CustomCommandStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_custom_commands(path: str) -> CustomCommandStore needs { std.sys.Fs } {

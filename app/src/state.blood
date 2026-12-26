@@ -117,6 +117,11 @@ pub enum OsAction {
     EnterWindowRoom { room: core.WindowRoom }
     SyncHyperKey
     RequestAccessibilityPermission
+    ToggleLaunchAtLogin
+    SaveAiApiKeyToKeychain
+    LoadAiApiKeyFromKeychain
+    ClearAiApiKeyFromKeychain
+    PollMacHost
     RunAppleShortcut { name: str }
     RefreshOpenWindows
     FocusWindow { app_name: str, window_index: u64 }
@@ -226,6 +231,7 @@ pub enum Msg {
     SetHotkey { hotkey: str }
     SetHyperKey { source: core.HyperKeySource }
     RequestAccessibilityPermission
+    ToggleLaunchAtLogin
     ToggleCompactMode
     ToggleAutoPaste
     ToggleHideOnBlur
@@ -238,6 +244,8 @@ pub enum Msg {
     SetAiModel { text: str }
     SetAiBaseUrl { text: str }
     SetAiApiKey { text: str }
+    SaveAiApiKey
+    ClearAiApiKey
     ResetLearnedRanking
     UnhideEntry { id: str }
     RemoveFavorite { id: str }
@@ -263,6 +271,7 @@ pub enum Msg {
     WarmBackgroundData
     PaletteWindowChanged { focused: bool }
     PollClipboardTick
+    MacHostEvent
     FocusSearch
     Quit
 }
@@ -343,6 +352,11 @@ pub struct BloodcastApp {
     pub hyper_key_trusted: bool
     pub hyper_key_active: bool
     pub hyper_capslock_remapped: bool
+    pub mac_wake_fd: i32
+    pub launch_at_login_status: u64
+    pub ai_key_in_keychain: bool
+    pub ai_key_status_msg: str
+    pub quit_requested: bool
     pub live_date_iso: str
     pub live_time_hms: str
     pub live_uuid: str
@@ -461,6 +475,11 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         hyper_key_trusted: false
         hyper_key_active: false
         hyper_capslock_remapped: false
+        mac_wake_fd: -1i32
+        launch_at_login_status: 0u64
+        ai_key_in_keychain: false
+        ai_key_status_msg: ""
+        quit_requested: false
         live_date_iso: "2026-12-24"
         live_time_hms: "12:00:00"
         live_uuid: core.format_uuid_v4(0x5241_4e44_4f4d_3031u64, 0x424c_4f4f_4443_4153u64)
@@ -2207,6 +2226,10 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             s.pending_actions.push(OsAction.RequestAccessibilityPermission)
             false
         }
+        Msg.ToggleLaunchAtLogin => {
+            s.pending_actions.push(OsAction.ToggleLaunchAtLogin)
+            false
+        }
         Msg.ToggleCompactMode => {
             s.settings.compact_mode = !s.settings.compact_mode
             s.pending_actions.push(OsAction.SaveSettings)
@@ -2251,7 +2274,9 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             s.settings.ai_config.provider = provider
             s.settings.ai_config.base_url = core.ai_default_base_url(provider)
             s.settings.ai_config.model = core.ai_default_model(provider)
+            s.ai_key_status_msg = ""
             s.pending_actions.push(OsAction.SaveSettings)
+            s.pending_actions.push(OsAction.LoadAiApiKeyFromKeychain)
             false
         }
         Msg.SetAiModel { text } => {
@@ -2266,6 +2291,17 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         }
         Msg.SetAiApiKey { text } => {
             s.ai_api_key = text
+            s.ai_key_status_msg = ""
+            false
+        }
+        Msg.SaveAiApiKey => {
+            s.pending_actions.push(OsAction.SaveAiApiKeyToKeychain)
+            false
+        }
+        Msg.ClearAiApiKey => {
+            s.ai_api_key = ""
+            s.ai_key_in_keychain = false
+            s.pending_actions.push(OsAction.ClearAiApiKeyFromKeychain)
             false
         }
         Msg.ResetLearnedRanking => {
@@ -2451,6 +2487,10 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         }
         Msg.PollClipboardTick => {
             s.pending_actions.push(OsAction.PollClipboard)
+            false
+        }
+        Msg.MacHostEvent => {
+            s.pending_actions.push(OsAction.PollMacHost)
             false
         }
         Msg.FocusSearch => {

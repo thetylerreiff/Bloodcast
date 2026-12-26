@@ -215,9 +215,19 @@ priv fn clone_conversation(c: ChatConversation) -> ChatConversation {
     }
 }
 
+/// Keychain account name for each AI provider (empty for local Ollama which requires no secret).
+pub fn ai_keychain_account(provider: AiProviderKind) -> str {
+    match provider {
+        AiProviderKind.OpenAI => "ai-key-openai"
+        AiProviderKind.Anthropic => "ai-key-anthropic"
+        AiProviderKind.OpenRouter => "ai-key-openrouter"
+        AiProviderKind.Custom => "ai-key-custom"
+        AiProviderKind.Ollama => ""
+    }
+}
+
 pub fn save_ai_chats(store: AiChatStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    ensure_parent_dir(path)?
-    std.sys.write_text(path, std.json.encode(store))?
+    write_text_atomic(path, std.json.encode(store))?
 }
 
 pub fn load_ai_chats(path: str) -> AiChatStore needs { std.sys.Fs } {
