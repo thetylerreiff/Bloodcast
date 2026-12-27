@@ -39,7 +39,27 @@ case "$channel" in
     ;;
   nightly)
     tag="nightly"
-    bundle_version="$version.${BLOODCAST_BUILD:?nightly releases need a build number in BLOODCAST_BUILD}"
+    if [[ ! "${BLOODCAST_BUILD:-}" =~ ^[1-9][0-9]*$ ]]; then
+      echo "error: nightly releases need a positive integer in BLOODCAST_BUILD" >&2
+      exit 1
+    fi
+    # Local releases can get ahead of GitHub's run counter. Never reuse their
+    # bundle version, even when rebuilding the same commit. Dry runs stay offline.
+    if [[ "${BLOODCAST_DRY_RUN:-0}" != "1" ]]; then
+      assets="$(gh api --paginate "repos/$repo/releases?per_page=100" \
+        --jq '.[] | select(.tag_name == "nightly") | .assets[].name')"
+      prefix="Bloodcast-$version."
+      while IFS= read -r asset; do
+        [[ "$asset" == "$prefix"*.zip ]] || continue
+        last="${asset#"$prefix"}"
+        last="${last%.zip}"
+        if [[ "$last" =~ ^[1-9][0-9]*$ ]] && (( last >= BLOODCAST_BUILD )); then
+          BLOODCAST_BUILD=$((last + 1))
+        fi
+      done <<< "$assets"
+    fi
+    export BLOODCAST_BUILD
+    bundle_version="$version.$BLOODCAST_BUILD"
     ;;
   *)
     echo "usage: scripts/release.sh [stable|nightly]" >&2
