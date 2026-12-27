@@ -52,6 +52,17 @@ else
   hdiutil create -volname "Bloodcast" -srcfolder "$stage" -ov -format ULFO "$out" >/dev/null
 fi
 
+# Finder metadata added during packaging can invalidate a signed source app.
+# Check the copy users will install before signing or submitting the image.
+(
+  volume="$work/verify"
+  mkdir "$volume"
+  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "$out" >/dev/null
+  trap 'hdiutil detach "$volume" >/dev/null' EXIT
+  codesign --verify --strict --deep "$volume/Bloodcast.app"
+  [[ "$(readlink "$volume/Applications")" == /Applications ]]
+)
+
 if [[ -n "${BLOODCAST_SIGN_IDENTITY:-}" && "${BLOODCAST_SIGN_IDENTITY}" != "-" ]]; then
   codesign --force --sign "$BLOODCAST_SIGN_IDENTITY" --timestamp "$out"
 fi

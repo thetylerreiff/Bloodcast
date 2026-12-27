@@ -9,7 +9,7 @@
 #
 # Local or CI credentials:
 #   Signing       Developer ID Application cert in keychain (or BLOODCAST_SIGN_IDENTITY)
-#   Notarization  NOTARY_KEY_PATH + NOTARY_KEY_ID + NOTARY_ISSUER, or keychain profile `bloodcast`
+#   Notarization  NOTARY_KEY_PATH + NOTARY_KEY_ID + NOTARY_ISSUER, or BLOODCAST_NOTARY_PROFILE
 #   GitHub        GH_TOKEN or authenticated `gh`
 set -euo pipefail
 trap 'echo "error: ${BASH_SOURCE[0]##*/} line $LINENO: \"$BASH_COMMAND\" exited $?" >&2' ERR
@@ -44,7 +44,7 @@ case "$channel" in
       exit 1
     fi
     # Local releases can get ahead of GitHub's run counter. Never reuse their
-    # bundle version, even when rebuilding the same commit. Dry runs stay offline.
+    # bundle version, even when rebuilding the same commit. Skip this lookup for dry runs.
     if [[ "${BLOODCAST_DRY_RUN:-0}" != "1" ]]; then
       assets="$(gh api --paginate "repos/$repo/releases?per_page=100" \
         --jq '.[] | select(.tag_name == "nightly") | .assets[].name')"

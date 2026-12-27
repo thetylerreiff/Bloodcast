@@ -7,7 +7,8 @@ icon = defines["icon"]  # noqa: F821
 
 files = [app]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = ["Bloodcast.app"]
+# Let Finder choose how to display the extension. Setting it here writes
+# com.apple.FinderInfo onto the signed app and breaks strict verification.
 
 format = "ULFO"
 filesystem = "HFS+"

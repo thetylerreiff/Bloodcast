@@ -192,6 +192,17 @@ Signing & notarization read these secrets from the `stable` and `nightly` GitHub
 | `DEVELOPER_ID_P12_PASSWORD` | Password for the `.p12` |
 | `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER` | App Store Connect API key (`.p8` contents, key ID, issuer ID) |
 
+### Build a nightly on your Mac
+
+Start from a clean checkout with a Developer ID Application identity in Keychain and a saved `notarytool` profile. Set `BLOODCAST_NOTARY_PROFILE` to the profile name you use across your apps. Choose a build number above the current nightly for the same version.
+
+```sh
+BLOODCAST_BUILD=5 BLOODCAST_NOTARY_PROFILE=macos-notary \
+  BLOODCAST_REQUIRE_SIGNING=1 BLOODCAST_DRY_RUN=1 scripts/release.sh nightly
+```
+
+This signs the app and installer, submits both to Apple for notarization, and writes the stapled packages and checksums to `build/release/dist`. The dry run skips GitHub publication. To publish from a pushed commit, authenticate `gh` and omit `BLOODCAST_DRY_RUN=1`. Publication raises the build number automatically if a local or scheduled release already used it.
+
 ## Coding agents
 
 The official Blood skill (`v0.0.19`) is vendored at [`.agents/skills/blood/SKILL.md`](.agents/skills/blood/SKILL.md) (symlinked at `.claude/skills/blood` and `skills/blood`) alongside [`AGENTS.md`](AGENTS.md).
