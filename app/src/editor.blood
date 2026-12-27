@@ -1,0 +1,154 @@
+namespace app;
+
+/// Blood owns the layout and keyboard order. Native NSTextView owns multiline editing,
+/// composition, selection, and undo. Every other control stays in the same scene.
+priv fn draft_host_id() -> ui.Id {
+    ui.key("palette_stack").child("palette_body").child("screen_host")
+}
+
+priv fn draft_text_id(mode: core.PaletteMode) -> ui.Id {
+    let host = draft_host_id()
+    match mode {
+        core.PaletteMode.SnippetEditor => host.child("sn_form").child("sn_in_txt")
+        core.PaletteMode.NoteEditor => host.child("nt_form").child("nt_in_body")
+        core.PaletteMode.CustomCommandEditor => host.child("cc_form").child("cc_in_s")
+        _ => ui.Id.none()
+    }
+}
+
+priv fn note_text_id() -> ui.Id {
+    ui.key("window").child("notes_win_root").child("nw_ed").child("nw_body")
+}
+
+priv fn adjacent_control(mode: core.PaletteMode, backwards: bool) -> ui.Id {
+    let host = draft_host_id()
+    match mode {
+        core.PaletteMode.SnippetEditor => if backwards {
+            host.child("sn_form").child("snf_top").child("snf_kw").child("sn_in_kw")
+        } else {
+            host.child("sn_form").child("sn_tokens").child("tk_dt")
+        }
+        core.PaletteMode.NoteEditor => host.child("nt_form").child("nt_acts").child(if backwards { "nt_save" } else { "nt_cancel" })
+        core.PaletteMode.CustomCommandEditor => host.child("cc_form").child(if backwards { "cc_in_n" } else { "cc_in_arg" })
+        _ => ui.Id.none()
+    }
+}
+
+priv fn read_native_draft(host: u64) -> Option<str> needs { MacHost } {
+    if host == 0u64 { return .None }
+    let size = MacHost.editor_dirty_length(host)
+    if size == 0u64 { return .None }
+    let buf = std.bytes.Bytes.zeroed(size)
+    let n = MacHost.editor_read(host, mut buf.slice_mut(0u64, size))
+    if n == 0u64 { return .None }
+    buf.truncate(n - 1u64)
+    try { .Some(buf.to_str()?) } catch { std.Malformed { .. } => .None }
+}
+
+priv fn apply_editor_text(mut s: BloodcastApp, move text: str) {
+    match s.palette.mode {
+        core.PaletteMode.SnippetEditor => s.snip_draft_text = move text
+        core.PaletteMode.NoteEditor => s.note_draft_body = move text
+        core.PaletteMode.CustomCommandEditor => s.cc_draft_script = move text
+        _ => {}
+    }
+}
+
+priv fn flush_native_edits(mut s: BloodcastApp) needs { MacHost } {
+    if read_native_draft(s.palette_editor_host) is .Some(body) {
+        apply_editor_text(mut s, move body)
+    }
+    if read_native_draft(s.notes_editor_host) is .Some(body) && s.mounted_note_id is .Some(id) {
+        if s.notes.update(id, body, 0u64) {
+            if s.palette.mode == core.PaletteMode.Notes { refresh_library_rows(mut s) }
+            s.note_save_status = "Saving…"
+            if !s.pending_actions.contains(OsAction.SaveNotes) { s.pending_actions.push(OsAction.SaveNotes) }
+        }
+    }
+}
+
+/// AppKit can deliver a click on Save in the same event batch as the last keystroke.
+/// Read the prior editor before dispatch changes its identity, selection or screen.
+priv fn native_message(mut s: BloodcastApp, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { MacHost } {
+    flush_native_edits(mut s)
+    if msg is Msg.SnippetInsertToken { token } && s.palette_editor_host != 0u64 {
+        if MacHost.editor_insert(s.palette_editor_host, native_bytes(token).view_of()) != 0u64 {
+            flush_native_edits(mut s)
+            return
+        }
+    }
+    on_message(mut s, move msg, mut cmds)
+}
+
+priv fn route_editor_action(mut runner: ui.app.Runner<WinId, Msg>, mut s: BloodcastApp, action: u64) needs { ui.WindowHost } {
+    // Native events 10–20 are defined next to BCTextView in editor_mac.m.
+    let notes = action == 17u64 || action == 18u64 || action == 20u64
+    if !notes && (draft_text_id(s.palette.mode).is_none() || !s.palette_visible || s.open_menu != OpenMenu.None || s.confirm_dialog.is_some()) { return }
+    if notes && (!s.show_notes_window || s.notes_dialog.is_some()) { return }
+    let msg = match action {
+        11u64 => Msg.Activate
+        12u64 => Msg.BackOrClear
+        13u64 => Msg.ToggleActionsMenu
+        14u64 | 15u64 => Msg.FocusEditorControl { id: adjacent_control(s.palette.mode, action == 15u64) }
+        16u64 => Msg.Dismiss
+        17u64 => Msg.CloseNotesWin
+        18u64 => Msg.NotesWinNew
+        20u64 => Msg.FocusEditorControl { id: document_search_id(WinId.Notes) }
+        19u64 => Msg.FocusEditorControl { id: draft_text_id(s.palette.mode) }
+        _ => return
+    }
+    let win = if notes { WinId.Notes } else { WinId.Palette }
+    let _ = runner.send(mut s, win, move msg, on_message)
+}
+
+priv fn editor_frame(mut runner: ui.app.Runner<WinId, Msg>, win: WinId, id: ui.Id) -> Option<(ui.Rect, bool)> {
+    let .Some(ix) = runner.find_slot(win) else { return .None }
+    let .Some(slot) = runner.take_slot(ix) else { return .None }
+    let rect = slot.session.scene.rect_of(id)
+    let focused = slot.session.scene.focused() == id
+    runner.restore_slot(ix, move slot)
+    if rect is .Some(r) { .Some((r, focused)) } else { .None }
+}
+
+priv fn show_editor(host: u64, identity: u64, rect: ui.Rect, flags: u64, text: str, hint: str) -> u64 needs { MacHost } {
+    let ok = MacHost.editor_sync(host, identity, rect.x, rect.y, rect.w, rect.h, flags,
+        native_bytes(text).view_of(), native_bytes(hint).view_of())
+    if ok != 0u64 { host } else { 0u64 }
+}
+
+priv fn sync_native_editors(mut runner: ui.app.Runner<WinId, Msg>, mut s: BloodcastApp) needs { MacHost } {
+    let theme = if is_dark_theme(s) { 1u64 } else { 0u64 }
+    let id = draft_text_id(s.palette.mode)
+    if s.palette_visible && !id.is_none() {
+        if editor_frame(mut runner, WinId.Palette, id) is .Some(frame) {
+            let (rect, focused) = frame
+            let host = runner.window_handle(WinId.Palette)
+            let focus = if focused { 2u64 } else { 0u64 }
+            let covered = if s.open_menu != OpenMenu.None || s.confirm_dialog.is_some() { 16u64 } else { 0u64 }
+            let flags = theme | focus | covered
+            s.palette_editor_host = match s.palette.mode {
+                core.PaletteMode.SnippetEditor => show_editor(host, 1u64, rect, flags, s.snip_draft_text, "Type a snippet or insert a placeholder…")
+                core.PaletteMode.NoteEditor => show_editor(host, 2u64, rect, flags, s.note_draft_body, "Write a note…")
+                core.PaletteMode.CustomCommandEditor => show_editor(host, 3u64, rect, flags | 4u64, s.cc_draft_script, "echo 'Hello'")
+                _ => 0u64
+            }
+        }
+    } else if s.palette_editor_host != 0u64 {
+        let _ = MacHost.editor_hide(s.palette_editor_host)
+        s.palette_editor_host = 0u64
+    }
+    if s.show_notes_window && s.active_note_id is .Some(note_id) && s.notes.note_view(note_id) is .Some(note) {
+        if editor_frame(mut runner, WinId.Notes, note_text_id()) is .Some(frame) {
+            let (rect, focused) = frame
+            let host = runner.window_handle(WinId.Notes)
+            let focus = if focused || s.mounted_note_id != .Some(note_id) { 2u64 } else { 0u64 }
+            let covered = if s.notes_dialog.is_some() { 16u64 } else { 0u64 }
+            s.notes_editor_host = show_editor(host, note_id, rect, theme | focus | covered | 8u64, note.body, "Write a note…")
+            s.mounted_note_id = .Some(note_id)
+        }
+    } else if s.notes_editor_host != 0u64 {
+        let _ = MacHost.editor_hide(s.notes_editor_host)
+        s.notes_editor_host = 0u64
+        s.mounted_note_id = .None
+    }
+}

@@ -58,11 +58,18 @@ pub fn CalcHistoryStore.record(mut store: CalcHistoryStore, input: CalcHistoryIn
 }
 
 pub fn CalcHistoryStore.search(store: CalcHistoryStore, query: str) -> Vec<CalcHistoryItem> {
-    let q = query.trim()
     let out: Vec<CalcHistoryItem> = []
-    for item in store.items {
-        if q.is_empty() || fuzzy_match(q, item.expression).is_some() || fuzzy_match(q, item.result).is_some() {
-            out.push(clone_calc_item(item))
+    for i in move store.search_indices(query) { out.push(store.items[i].clone()) }
+    out
+}
+
+pub fn CalcHistoryStore.search_indices(store: CalcHistoryStore, query: str) -> Vec<u64> {
+    let q = std.text.trim_view(query)
+    let out: Vec<u64> = []
+    for i in 0u64..store.items.len() {
+        let item = store.items[i]
+        if q.is_empty() || match_trimmed(q, item.expression).is_some() || match_trimmed(q, item.result).is_some() {
+            out.push(i)
         }
     }
     out

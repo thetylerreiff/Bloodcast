@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- Required under Hardened Runtime so System Actions, Window Management, and Calendar AppleEvents work. -->
+  <!-- Required under Hardened Runtime for System Actions that send Apple events. -->
   <key>com.apple.security.automation.apple-events</key><true/>
 </dict>
 </plist>

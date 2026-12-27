@@ -305,44 +305,31 @@ pub fn EmojiStore.toggle_pin(mut store: EmojiStore, glyph: str) -> bool {
     }
 }
 
-priv fn clone_emoji(item: EmojiItem) -> EmojiItem {
-    EmojiItem {
-        glyph: item.glyph.clone()
-        name: item.name.clone()
-        keywords: item.keywords.clone()
-        category: item.category
-        supports_skin_tone: item.supports_skin_tone
-    }
-}
-
 pub fn EmojiStore.search(store: EmojiStore, query: str, category: EmojiCategory) -> Vec<EmojiItem> {
     let q = query.trim()
-    let all = emoji_catalog()
     let out: Vec<EmojiItem> = []
-
-    if category == EmojiCategory.Frequent && q.is_empty() {
-        for item in all {
-            let uses = store.counts.lookup(item.glyph) ?? 0u64
-            if uses > 0u64 || store.pinned.contains(item.glyph) {
-                out.push(clone_emoji(item))
-            }
-        }
-        return out
-    }
-
-    for item in all {
-        if category != EmojiCategory.All && category != EmojiCategory.Frequent && item.category != category {
+    for item in move emoji_catalog() {
+        if category == EmojiCategory.Frequent {
+            if !store.pinned.contains(item.glyph) && (store.counts.lookup(item.glyph) ?? 0u64) == 0u64 { continue }
+        } else if category != EmojiCategory.All && item.category != category {
             continue
         }
-        if !q.is_empty() {
-            let hit = item.glyph == q
-                || fuzzy_match(q, item.name).is_some()
-                || fuzzy_match(q, item.keywords).is_some()
-            if !hit {
-                continue
-            }
+        if !q.is_empty() && item.glyph != q && fuzzy_match(q, item.name).is_none() && fuzzy_match(q, item.keywords).is_none() {
+            continue
         }
-        out.push(clone_emoji(item))
+        out.push(move item)
+    }
+    if category == EmojiCategory.Frequent {
+        out.sort_by { a, b =>
+            let pinned_a = store.pinned.contains(a.glyph)
+            let pinned_b = store.pinned.contains(b.glyph)
+            let uses_a = store.counts.lookup(a.glyph) ?? 0u64
+            let uses_b = store.counts.lookup(b.glyph) ?? 0u64
+            if pinned_a != pinned_b { if pinned_a { Ordering.Less } else { Ordering.Greater } }
+            else if uses_a > uses_b { Ordering.Less }
+            else if uses_b > uses_a { Ordering.Greater }
+            else { std.text.cmp(a.name, b.name) }
+        }
     }
     out
 }

@@ -14,32 +14,48 @@ pub struct CalendarEvent {
     pub is_all_day: bool
 }
 
-/// Extract a video conference URL (Zoom, Google Meet, Teams, Webex, FaceTime) from text.
+/// Calendar invitations can contain untrusted HTML and links. Only the authority
+/// of a well-formed conference URL identifies its provider.
+priv fn conference_url(candidate: str) -> bool {
+    let url = try { std.url.parse_view(candidate)? } catch { std.Malformed { .. } => return false }
+    if !url.userinfo.is_empty() || url.path == "/" { return false }
+    if !std.text.eq_ignore_ascii_case(url.scheme, "https") && !std.text.eq_ignore_ascii_case(url.scheme, "http") { return false }
+    for domain in ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com",
+        "facetime.apple.com", "whereby.com", "around.co", "app.gather.town", "discord.gg"] {
+        if url.host.len() < domain.len() { continue }
+        let offset = url.host.len() - domain.len()
+        if (offset == 0u64 || url.host.byte(offset - 1u64) == '.')
+            && std.text.eq_ignore_ascii_case(url.host[offset..url.host.len()], domain) { return true }
+    }
+    false
+}
+
+priv fn link_separator(b: u8) -> bool {
+    b <= 32u8 || b == '<' || b == '>' || b == '"' || b == 39u8 || b == '(' || b == ')' || b == '[' || b == ']'
+}
+
 pub fn extract_meeting_url(text: str) -> str {
-    let tokens = text.split(" ")
-    for tok in tokens {
-        let cleaned = tok.trim()
-        let lines = cleaned.lines()
-        for piece in lines {
-            let p = piece.trim()
-            if p.starts_with("https://") || p.starts_with("http://") {
-                let low = ascii_fold(p)
-                if low.contains("zoom.us/")
-                    || low.contains("meet.google.com/")
-                    || low.contains("teams.microsoft.com/")
-                    || low.contains("webex.com/")
-                    || low.contains("facetime.apple.com/")
-                    || low.contains("whereby.com/")
-                    || low.contains("around.co/")
-                    || low.contains("app.gather.town/")
-                    || low.contains("discord.gg/")
-                {
-                    return p
-                }
-            }
-        }
+    let at = 0u64
+    while at < text.len() {
+        let start = try { std.text.find_fold_from(text, "http", at)? } catch { NotFound => return "" }
+        at = start + 4u64
+        if start != 0u64 && !link_separator(text.byte(start - 1u64)) { continue }
+        while at < text.len() && !link_separator(text.byte(at)) { at += 1u64 }
+        let end = at
+        while end > start && (text.byte(end - 1u64) == '.' || text.byte(end - 1u64) == ',') { end -= 1u64 }
+        let candidate = text[start..end]
+        if conference_url(candidate) { return candidate.clone() }
     }
     ""
+}
+
+pub fn CalendarEvent.prepare(mut event: CalendarEvent) {
+    let link = extract_meeting_url(event.meeting_url)
+    if link.is_empty() { link = extract_meeting_url(event.location) }
+    if link.is_empty() { link = extract_meeting_url(event.notes) }
+    event.meeting_url = move link
+    // The event body can be sensitive and isn't displayed or searched.
+    event.notes = ""
 }
 
 /// In-memory schedule cache populated from macOS Calendar or manual events.
@@ -52,43 +68,22 @@ pub fn CalendarStore.new() -> CalendarStore {
     CalendarStore { events: [] }
 }
 
-pub fn CalendarStore.next_meeting(store: CalendarStore) -> Option<CalendarEvent> {
-    for ev in store.events {
-        if !ev.meeting_url.is_empty() {
-            return .Some(clone_event(ev))
-        }
-    }
-    if !store.events.is_empty() {
-        return .Some(clone_event(store.events[0u64]))
+pub fn CalendarStore.next_meeting(store: CalendarStore) -> Option<view CalendarEvent> {
+    for i in 0u64..store.events.len() {
+        if !store.events[i].meeting_url.is_empty() { return store.events.get_view(i) }
     }
     .None
 }
 
-pub fn CalendarStore.search(store: CalendarStore, query: str) -> Vec<CalendarEvent> {
-    let q = query.trim()
-    let out: Vec<CalendarEvent> = []
-    for ev in store.events {
-        if q.is_empty()
-            || fuzzy_match(q, ev.title).is_some()
-            || fuzzy_match(q, ev.calendar_name).is_some()
-            || fuzzy_match(q, ev.location).is_some()
-        {
-            out.push(clone_event(ev))
+pub fn CalendarStore.search(store: CalendarStore, query: str) -> Vec<u64> {
+    let q = std.text.trim_view(query)
+    let out: Vec<u64> = []
+    for i in 0u64..store.events.len() {
+        let ev = store.events[i]
+        if q.is_empty() || fuzzy_match(q, ev.title).is_some()
+            || fuzzy_match(q, ev.calendar_name).is_some() || fuzzy_match(q, ev.location).is_some() {
+            out.push(i)
         }
     }
     out
-}
-
-priv fn clone_event(ev: CalendarEvent) -> CalendarEvent {
-    CalendarEvent {
-        id: ev.id.clone()
-        title: ev.title.clone()
-        calendar_name: ev.calendar_name.clone()
-        start_label: ev.start_label.clone()
-        end_label: ev.end_label.clone()
-        location: ev.location.clone()
-        meeting_url: ev.meeting_url.clone()
-        notes: ev.notes.clone()
-        is_all_day: ev.is_all_day
-    }
 }

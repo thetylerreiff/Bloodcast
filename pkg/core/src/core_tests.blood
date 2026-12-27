@@ -292,3 +292,90 @@ test "hotkey parser uuid v4 formatter and usage layout room persistence" {
     assert ai_keychain_account(AiProviderKind.Custom) == "ai-key-custom"
     assert ai_keychain_account(AiProviderKind.Ollama).is_empty()
 }
+
+test "file URLs decode once while plain paths and literal argument text remain unchanged" {
+    for url in ["file:///tmp/A%20B+C%23%25", "file://localhost/tmp/A B+C%23%25", "FILE:///tmp/A%20B+C%23%25"] {
+        assert detect_destination(url, "/home") == .Some(QuicklinkDestination.Path { path: "/tmp/A B+C#%" })
+    }
+    assert detect_destination("file:///tmp/%E6%97%A5%2520", "/home") == .Some(QuicklinkDestination.Path { path: "/tmp/日%20" })
+    assert detect_destination("/tmp/My%20File", "/home") == .Some(QuicklinkDestination.Path { path: "/tmp/My%20File" })
+    for bad in ["file://remote/tmp/A", "file:relative", "file:///bad%2", "file:///bad%FF", "file:///bad%00name"] {
+        assert detect_destination(bad, "/home").is_none()
+    }
+    let file = Quicklink { id: 1u64, name: "Folder", alias: "f", link: "file:///tmp/Test%20Folder/{argument}" }
+    assert valid_quicklink_template(file.link, "/home")
+    assert resolve_quicklink(file, "A+B #1 %20", "/home") == .Some(QuicklinkDestination.Path { path: "/tmp/Test Folder/A+B #1 %20" })
+}
+
+test "quicklinks resolve named arguments, separate text and URL encoding, and reject missing values" {
+    let ql = Quicklink { id: 1u64, name: "Open", alias: "o", link: "https://example.org/{argument:dir}?q={argument}&q2={argument}" }
+    let args: Map<str, str> = Map.new()
+    args.insert("dir", "a/b")
+    assert resolve_quicklink_arguments(ql, args, "/home").is_none()
+    args.insert("Argument", "C++")
+    assert resolve_quicklink_arguments(ql, args, "/home") == .Some(QuicklinkDestination.Web { url: "https://example.org/a%2Fb?q=C%2B%2B&q2=C%2B%2B" })
+    let file = Quicklink { id: 2u64, name: "Folder", alias: "f", link: "~/Projects/{argument}" }
+    assert resolve_quicklink(file, "New Folder", "/home") == .Some(QuicklinkDestination.Path { path: "/home/Projects/New Folder" })
+    assert inline_argument("github   日本語", "GitHub") == .Some("日本語")
+    assert inline_argument("git log", "g").is_none()
+    assert detect_destination("https://", "/home").is_none()
+    assert normalize_quick_hotkey("Control+nope+X").is_none()
+    assert normalize_quick_hotkey("Alt+G+S").is_none()
+}
+
+test "clipboard move and trim preserve pinned items and stable ids" {
+    let history = ClipboardStore.new(3u64)
+    let first = history.record("First", "A", 10u64)
+    assert history.toggle_pin(first)
+    let _ = history.record("Second", "A", 11u64)
+    let third = history.record("Third", "A", 12u64)
+    let _ = history.record("Fourth", "B", 13u64)
+    assert history.items.len() == 3u64
+    assert history.items[2u64].id == first && history.items[2u64].pinned
+    assert history.record("Third", "B", 14u64) == third
+    assert history.items[0u64].source_app == "B"
+    let hits = history.search_indices("", ClipFilter.All)
+    assert hits[0u64] == 2u64 && hits[1u64] == 0u64
+    history.max_items = 1u64
+    history.trim_to_limit()
+    assert history.items.len() == 1u64 && history.items[0u64].id == first
+}
+
+test "snippet clipboard references insert the current copy without exposing a stale preview" {
+    let clips = ClipboardStore.new(100u64)
+    let _ = clips.record("old", "Notes", 1u64)
+    let _ = clips.record("new", "Notes", 2u64)
+    let tmpl = "{clipboard} → {clipboard:1} / {clipboard:1} {clipboard:bad}"
+    let offsets = snippet_clipboard_offsets(tmpl)
+    assert offsets.len() == 2u64
+    let ctx = empty_expansion()
+    ctx.clipboard_history = clips.snippet_history(offsets.view_of(), "just copied")
+    let preview = preview_snippet(tmpl, ctx)
+    assert preview.text == tmpl
+    let args: Map<str, str> = Map.new()
+    assert expand_template(tmpl, ctx, args, false).text == "just copied → new / new {clipboard:bad}"
+    ctx.clipboard_history = clips.snippet_history(offsets.view_of(), "new")
+    assert expand_template(tmpl, ctx, args, false).text == "new → old / old {clipboard:bad}"
+    assert snippet_clipboard_offsets("clipboard is plain text").is_empty()
+    let huge: Vec<u64> = [18_446_744_073_709_551_615u64]
+    assert clips.snippet_history(huge.view_of(), "current").len() == 1u64
+}
+
+test "global command bindings cannot take over macOS Quit" {
+    let settings = Settings.defaults()
+    assert settings.hotkey_error("app:Example", "cmd+q").is_some()
+    assert settings.hotkey_error("app:Example", "q+Command").is_some()
+    assert settings.hotkey_error("app:Example", "Hyper+Q").is_none()
+}
+
+test "calendar links validate the conference host and preserve the original meeting query" {
+    assert extract_meeting_url("Join:\t(HTTPS://Meet.Google.com/aBC-def?authuser=3).") == "HTTPS://Meet.Google.com/aBC-def?authuser=3"
+    assert extract_meeting_url("Location: https://company.zoom.us/j/23?a=1&b=2, next") == "https://company.zoom.us/j/23?a=1&b=2"
+    assert extract_meeting_url("No meeting https://evilzoom.us/j/23").is_empty()
+    assert extract_meeting_url("https://example.com/zoom.us/4").is_empty()
+    assert extract_meeting_url("https://example.com/?redirect=https://zoom.us/j/5").is_empty()
+    assert extract_meeting_url("https://zoom.us@other.example/j/2").is_empty()
+    assert extract_meeting_url("https://other.example@zoom.us/j/2").is_empty()
+    assert extract_meeting_url("https://teams.microsoft.com.bad.example/meeting").is_empty()
+    assert extract_meeting_url("https://zoom.us/").is_empty()
+}

@@ -20,3 +20,20 @@ pub fn bench_search_10k_files(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+/// Common terms can match the entire index even though the launcher shows five rows.
+pub fn bench_search_broad_50k(mut b: std.perf.Bencher) -> u64 {
+    let idx = FileIndex.new()
+    for i in 0u64..50_000u64 {
+        // Vary crawl order so the input is not already sorted by name.
+        let n = i * 7919u64 % 50_000u64
+        let name = "Project budget forecast ${n}.pdf"
+        idx.add("/Documents/Finance/2026/${name}", name, false, 0i8)
+    }
+    let acc: u64 = 0
+    while b.step() {
+        let hits = idx.search("budget", FileFilter.All, LAUNCHER_LIMIT)
+        acc = acc.wrapping_add(hits.len())
+    }
+    acc
+}

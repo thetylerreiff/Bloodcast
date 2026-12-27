@@ -10,7 +10,7 @@
 
 **A stupidly fast Raycast rewrite for macOS, built in [Blood](https://github.com/anomalyco/blood).**
 
-Native Metal GPU palette. 2.9 MB binary. No Electron. No account. No subscription.
+A native Metal launcher. No account or subscription required.
 
 [Download](#download) · [Nightly](https://github.com/thetylerreiff/Bloodcast/releases/tag/nightly) · [Benchmarks](#benchmarks) · [Features](#features) · [Shortcuts](#shortcuts) · [Build](#build-and-run) · [Releases](#releases)
 
@@ -18,7 +18,7 @@ Native Metal GPU palette. 2.9 MB binary. No Electron. No account. No subscriptio
 
 ---
 
-Bloodcast is a native, local-first Raycast alternative for Apple Silicon Macs written from scratch in Blood. Press <kbd>⌥ Space</kbd> from anywhere and a frosted obsidian panel drops over the display your pointer is on—apps with real macOS icons, inline math and unit conversions, clipboard history, snippets, quicklinks, window tiling, file search, notes, and local or cloud AI in one native binary.
+Press <kbd>⌥ Space</kbd> to open Bloodcast on the display under your pointer. Start typing to launch apps, find files, run commands, or calculate an answer. Use <kbd>⌘ K</kbd> to see what you can do with the current result. The launcher, Notes, Chat, and Settings share light, dark, and system appearances.
 
 > [!NOTE]
 > Built with **Blood `0.0.19`** (`pkg/ui` Metal renderer + typed effect system). macOS 15 Sequoia or later on Apple Silicon.
@@ -28,11 +28,13 @@ Bloodcast is a native, local-first Raycast alternative for Apple Silicon Macs wr
 - **Stable:** [`Bloodcast.dmg`](https://github.com/thetylerreiff/Bloodcast/releases/latest/download/Bloodcast.dmg) · [All releases](https://github.com/thetylerreiff/Bloodcast/releases/latest)
 - **Nightly:** [`Bloodcast-Nightly.dmg`](https://github.com/thetylerreiff/Bloodcast/releases/download/nightly/Bloodcast-Nightly.dmg) (built automatically from `main` every night it changes)
 
-Open the disk image, drag **Bloodcast** into **Applications**, and press <kbd>⌥ Space</kbd>. No Dock icon—it stays out of your way until summoned and auto-hides the moment you launch an app or click away.
+Open the disk image, drag **Bloodcast** into **Applications**, and launch it once. Press <kbd>⌥ Space</kbd> to bring it back. If the shortcut is unavailable, open Bloodcast again from Applications or Spotlight.
+
+Both icons are **off by default**. In **Settings → General** (<kbd>⌘ ,</kbd>), turn on **Show Dock icon** and **Show menu bar icon** independently. The changes apply immediately. Closing a window leaves the launcher running. Choose **Quit Bloodcast** or press <kbd>⌘ Q</kbd> while Bloodcast has focus to quit the app.
 
 ## Benchmarks
 
-Measured on **Apple M4 Max** (48 GB RAM, macOS 27.3) comparing **Bloodcast `0.1.0`** (`build/release/Bloodcast.app`) against **Raycast `2.18.1.0`** (`/Applications/Raycast.app`). Run [`scripts/bench.sh`](scripts/bench.sh) to reproduce on your own Mac.
+These historical measurements are from the 0.1.0 release. They were taken on **Apple M4 Max** (48 GB RAM, macOS 27.3) comparing **Bloodcast `0.1.0`** (`build/release/Bloodcast.app`) against **Raycast `2.18.1.0`** (`/Applications/Raycast.app`). Run [`scripts/bench.sh`](scripts/bench.sh) to reproduce on your own Mac.
 
 ### App Footprint & Runtime (Bloodcast vs Raycast)
 
@@ -71,32 +73,41 @@ scripts/bench.sh     # live Bloodcast vs Raycast launch, CPU, RSS & footprint
 
 ## Features
 
-- **Instant launcher with real macOS icons.** Fuzzy-matches installed `.app` bundles (including Cryptexes Safari and Utilities), System Settings panes, Apple Shortcuts, favorites (`⌘1–9`), custom search aliases, and learned usage frequency persisted across sessions.
-- **Inline calculator & color cards.** Type `20% of 150`, `255 to hex`, `100 km in mi`, `sqrt(144) + pi`, `#60A5FA`, or `rgb(220, 31, 58)` straight into search. Press <kbd>Return</kbd> to copy and log to Calculator History.
-- **Clipboard history with auto-paste.** Background pasteboard watcher classifies text, links, code, and color swatches, supports pinning and filtering, and pastes directly into your active app with `Cmd+V`.
-- **Snippets with live tokens.** Expand reusable templates containing `{date}`, `{time}`, `{uuid}`, `{clipboard}`, `{clipboard:1}`, `{cursor}`, and `{argument:name}` with live preview and one-step auto-paste.
-- **Quicklinks & fast file search.** Parameterized `{query}` URLs, `~/` paths, `smb://` shares, and app deeplinks alongside a 64-bit ASCII bitmask file index (`Desktop`, `Documents`, `Downloads`) with category filters and background reindexing.
-- **39 window commands, Layouts & Rooms.** Rectangle-style halves, quarters, thirds, sizing, nudging, multi-app **Window Layouts**, and focus **Workspace Rooms**, plus an open-window switcher and frontmost-app menu bar search.
-- **32 macOS System Actions.** Lock, Sleep, Restart, Empty Trash, Volume 5% stepping, Dark/Light toggle, Stage Manager, Hidden Files, Eject Disks, and App Uninstaller (`~/Library/*` scan to Trash) with confirmation dialogs for destructive actions.
-- **Emoji & Symbols, Dictionary, Calendar, Notes, Custom Commands & AI.** Categorized emoji picker with skin tones, native Apple Dictionary definitions, upcoming Calendar events with one-click meeting join, floating Markdown Notes window, `/bin/zsh` custom commands, and Quick AI / multi-turn AI Chat (Ollama, OpenAI, Anthropic, OpenRouter, or custom endpoint).
-- **Plain JSON files & portable backups.** Everything lives in `~/.config/bloodcast/*.json` with one-click Backup export/import (API keys are never written to backups).
+- **Launcher.** Search apps, System Settings, Shortcuts, files, and commands together. Assign an alias or global shortcut from Actions. Pin favorites and rearrange them from the keyboard.
+- **Automatic app discovery.** Installing, renaming, or removing an app updates the open search. Bloodcast watches `/Applications`, `~/Applications`, and system application folders, including one level of subfolders such as Utilities. App discovery works with File Search off. To rescan immediately, use **Settings → Launcher → Refresh**.
+- **Calculator and colors.** Try `20% of 150`, `25% off 80`, `255 to hex`, `100 km in mi`, `#60A5FA`, or `rgb(220, 31, 58)`. Press <kbd>Return</kbd> to copy the result.
+- **Clipboard and emoji.** Filter or pin entries, set a history limit, and exclude apps in **Settings → Clipboard**. Auto-paste targets the previous app. Without Accessibility permission, the text remains available to paste manually.
+- **Snippets and quicklinks.** Use `{date}`, `{time}`, `{uuid}`, `{clipboard}`, `{cursor}`, and `{argument:name}` in templates. Try a quicklink with alias `docs` and URL `https://example.org/search?q={query}`, then type `docs release notes`. Multiple arguments are requested in order. Switching apps while editing keeps the draft in memory.
+- **File Search.** Search Desktop, Documents, and Downloads by name, folder, or category. Preview a file with Quick Look, reveal it in Finder, or copy the path.
+- **Window management.** Tile, resize, move between displays, and restore windows. Apply saved layouts or rooms, switch windows, and search the active app’s menu items.
+- **Native tools.** Search the Dictionary, view upcoming events and meeting links, write multiline notes, run shell commands and Shortcuts, and control macOS. Destructive actions ask for confirmation.
+- **AI.** Choose Ollama, OpenAI, Anthropic, OpenRouter, or a custom endpoint in **AI & Providers**. Quick AI and multi-turn Chat send requests to the selected provider. Disabling AI removes those commands.
+- **Local storage.** Data lives in `~/.config/bloodcast/`. Backup & Restore exports settings, snippets, quicklinks, notes, custom commands, layouts, rooms, emoji preferences, and calculator history to `backup.json`. Clipboard history, conversations, and Keychain credentials stay out of the backup. Restore saves a recovery copy first.
 
 ## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| <kbd>⌥ Space</kbd> | Summon or hide Bloodcast (customizable in Settings → General) |
-| <kbd>↑</kbd> / <kbd>↓</kbd> | Move selection (viewport auto-scrolls smoothly) |
-| <kbd>Return</kbd> | Launch app, open file, run command, or copy & paste |
-| <kbd>Tab</kbd> | Ring: Launcher → Quick AI (submits query) → Clipboard → Launcher |
-| <kbd>⌘ K</kbd> | Open searchable contextual Actions menu |
-| <kbd>⌘ 1</kbd>–<kbd>⌘ 9</kbd> | Launch pinned Favorites slot immediately |
-| <kbd>⌘ ,</kbd> | Open Bloodcast Settings |
-| <kbd>Esc</kbd> | Clear / step back in sub-screens, or close immediately from Launcher |
+| <kbd>⌥ Space</kbd> | Show, refocus, or hide the launcher. Change this in Settings → General. |
+| <kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>⌃ P</kbd> / <kbd>⌃ N</kbd> | Move through results |
+| <kbd>⌥ ↑</kbd> / <kbd>⌥ ↓</kbd> or <kbd>⌘ ↑</kbd> / <kbd>⌘ ↓</kbd> | Move by page or section |
+| <kbd>Return</kbd> | Run the selected action. In collapsed compact mode, show results first. |
+| <kbd>⌘ Return</kbd> | Switch between copy and paste for supported items, or save an editor |
+| <kbd>Tab</kbd> | With AI enabled, send the launcher query to Quick AI, then cycle through Clipboard and Launcher. With AI off, search Clipboard directly. |
+| <kbd>⌘ K</kbd> | Search actions for the selection, or search Settings in the Settings window |
+| <kbd>⌘ F</kbd> | Toggle a launcher favorite, or search Settings, Notes, and Chat in their own windows |
+| <kbd>⇧ ⌘ ↑</kbd> / <kbd>⇧ ⌘ ↓</kbd> | Reorder the selected favorite |
+| <kbd>⌘ 1</kbd>–<kbd>⌘ 9</kbd> | Launch a favorite by position |
+| <kbd>⌘ Y</kbd> / <kbd>⌘ R</kbd> / <kbd>⇧ ⌘ C</kbd> | Preview a file, reveal it in Finder, or copy its path |
+| <kbd>⌘ N</kbd> / <kbd>⌘ E</kbd> / <kbd>⌘ S</kbd> | Create, edit, or save where supported |
+| <kbd>⌘ .</kbd> | Pin a clip or emoji, or stop a running request |
+| <kbd>⌘ ,</kbd> | Open Settings |
+| <kbd>Esc</kbd> / <kbd>⌘ Esc</kbd> | Step back or dismiss, or return to root search. Customize Escape in General. |
+| <kbd>⌘ W</kbd> / <kbd>⌘ Q</kbd> | Close the current window or quit Bloodcast |
 
 ## Built in Blood
 
-Blood's typed effect system (`needs { ... }`) enforces a hard boundary between pure logic and OS side effects at compile time. Every store and file crawler is verified deterministically against `std.sys.MemFs` with zero mocks, and every screen is tested against a real headless Metal runner.
+Blood's typed effect system separates the models from filesystem, process, and macOS effects. Tests use `std.sys.MemFs` for storage and discovery, headless windows for keyboard and layout checks, and native macOS harnesses for the bridges.
 
 ```rust
 pub fn save_usage(usage: Map<str, u64>, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -134,9 +145,15 @@ Requires **macOS 15+** on Apple Silicon, Xcode Command Line Tools, and **Blood `
 git clone https://github.com/thetylerreiff/Bloodcast.git
 cd Bloodcast
 scripts/install-blood.sh            # installs pinned Blood 0.0.19 if missing
+export PATH="$HOME/.blood/bin:$PATH"
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 
 blood pkg fetch
-blood check && blood lint && blood test
+blood check
+blood lint app/src pkg/calc/src pkg/fileindex/src pkg/processio/src pkg/core/src
+blood test
+scripts/test-native.sh
+mkdir -p build && (cd build && blood build app.main)
 scripts/bundle.sh release
 open build/release/Bloodcast.app
 ```
@@ -153,15 +170,17 @@ scripts/dmg.sh build/release/Bloodcast.app build/release/Bloodcast.dmg
 
 | Permission | Needed for |
 | --- | --- |
-| Accessibility | Auto-paste (`Cmd+V`), Window Management tiling, Window Switcher & Menu Bar Search |
-| Automation (System Events / Finder / Calendar) | System Actions, Move to Trash & My Schedule |
-| Calendars | Upcoming events & video meeting links in My Schedule |
+| Accessibility | Auto-paste, Hyper Key, window commands, Window Switcher, Menu Bar Search, and simulated keyboard shortcuts |
+| Input Monitoring | Detecting the physical Caps Lock key when selected for Hyper Key |
+| Automation | Sending commands to System Events, Finder, Music, or Spotify for the selected system action |
+| Calendars | Upcoming events and video meeting links in My Schedule |
+| Files and Folders | Reading permitted folders for File Search |
 
 ## Releases
 
 GitHub Actions ships both channels on Apple Silicon (`macos-26`):
 
-- **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) — runs `blood check`, `blood lint`, `blood test`, and uploads an ad-hoc `Bloodcast.dmg` artifact on every PR and push to `main`.
+- **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) — runs `blood check`, `blood lint`, `blood test`, and native bridge tests. Uploads an ad-hoc `Bloodcast.dmg` artifact on every PR and push to `main`.
 - **Stable** ([`.github/workflows/release.yml`](.github/workflows/release.yml)) — push a tag matching `pkg/core/src/lib.blood` (`git tag v0.1.0 && git push origin v0.1.0`) or trigger manually. Runs the full test gate, signs & notarizes `Bloodcast.app` and `Bloodcast.dmg`, attaches `SHA256SUMS.txt` and build provenance attestations, and publishes the GitHub release.
 - **Nightly** ([`.github/workflows/nightly.yml`](.github/workflows/nightly.yml)) — runs daily at `08:00 UTC` whenever `main` has new commits (or manually via `workflow_dispatch`), replacing the rolling [`nightly` prerelease](https://github.com/thetylerreiff/Bloodcast/releases/tag/nightly) with `Bloodcast-Nightly.dmg`, versioned `Bloodcast-<ver>.<run>.zip`, and `SHA256SUMS.txt`.
 

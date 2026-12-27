@@ -19,16 +19,18 @@ pub struct FuzzyResult {
 }
 
 pub fn ascii_fold(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len())
-    for i in 0u64..s.len() {
-        let b = s.byte(i)
-        if b >= 'A' && b <= 'Z' {
-            out.push_byte(b + 32u8)
-        } else {
-            out.push_byte(b)
-        }
+    std.text.ascii_lower_str(s)
+}
+
+/// Preserve the case-insensitive order without allocating two strings per comparison.
+priv fn compare_names(a: str, b: str) -> Ordering {
+    for i in 0u64..std.num.min(a.len(), b.len()) {
+        let x = std.text.ascii_lower(a.byte(i))
+        let y = std.text.ascii_lower(b.byte(i))
+        if x < y { return Ordering.Less }
+        if x > y { return Ordering.Greater }
     }
-    out.to_str() ?? s.clone()
+    if a.len() < b.len() { Ordering.Less } else if a.len() > b.len() { Ordering.Greater } else { Ordering.Equal }
 }
 
 priv fn is_alnum(b: u8) -> bool {
@@ -49,8 +51,8 @@ priv fn subsequence_score(q: str, c: str) -> Option<i64> {
     let run: i64 = 0
     let prev: i64 = -2
     while ci < c.len() && qi < q.len() {
-        let ch = c.byte(ci)
-        if ch == q.byte(qi) {
+        let ch = std.text.ascii_lower(c.byte(ci))
+        if ch == std.text.ascii_lower(q.byte(qi)) {
             let bonus: i64 = 1
             if ci.to_i64() == prev + 1 {
                 run += 1
@@ -77,27 +79,26 @@ priv fn subsequence_score(q: str, c: str) -> Option<i64> {
 
 /// Match `raw_query` against `raw_candidate` using Bloodcast's 5-tier fuzzy matcher.
 pub fn fuzzy_match(raw_query: str, raw_candidate: str) -> Option<FuzzyResult> {
-    let q = ascii_fold(raw_query.trim())
-    let c = ascii_fold(raw_candidate)
+    match_trimmed(std.text.trim_view(raw_query), raw_candidate)
+}
+
+priv fn match_trimmed(q: str, c: str) -> Option<FuzzyResult> {
     if q.is_empty() {
         return .Some(FuzzyResult { tier: MatchTier.Exact, offset: 0u64, score: 100_000 })
     }
-    if c == q {
-        return .Some(FuzzyResult { tier: MatchTier.Exact, offset: 0u64, score: 100_000 })
-    }
-    if c.starts_with(q) {
-        return .Some(FuzzyResult {
-            tier: MatchTier.Prefix
-            offset: 0u64
-            score: 90_000 - c.len().to_i64()
-        })
-    }
+    if q.len() > c.len() { return .None }
     let found: Option<u64> = try {
-        .Some(c.find(q)?)
+        .Some(std.text.find_fold_from(c, q, 0u64)?)
     } catch {
         NotFound => .None
     }
     if found is .Some(at) {
+        if at == 0u64 {
+            if c.len() == q.len() {
+                return .Some(FuzzyResult { tier: MatchTier.Exact, offset: 0u64, score: 100_000 })
+            }
+            return .Some(FuzzyResult { tier: MatchTier.Prefix, offset: 0u64, score: 90_000 - c.len().to_i64() })
+        }
         if is_word_start(c, at) {
             return .Some(FuzzyResult {
                 tier: MatchTier.WordStart

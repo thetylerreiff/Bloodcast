@@ -11,15 +11,20 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["bloodcast_hyper_*", "bloodcast_mac_*"]
         macos: Link {
-            c_sources: ["native/hyper_mac.m", "native/mac_host.m"]
+            c_sources: ["native/hyper_mac.m", "native/mac_host.m", "native/editor_mac.m", "native/jobs_mac.m", "native/apps_mac.m", "native/access_mac.m", "native/windows_mac.m", "native/preview_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: [
                 "AppKit"
                 "Carbon"
                 "Foundation"
+                "QuartzCore"
+                "Quartz"
                 "CoreGraphics"
                 "ApplicationServices"
                 "CoreFoundation"
+                "CoreServices"
+                "EventKit"
+                "IOKit"
                 "ServiceManagement"
                 "Security"
             ]

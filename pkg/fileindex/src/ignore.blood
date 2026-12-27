@@ -45,8 +45,11 @@ priv fn has_glob_meta(s: str) -> bool {
 
 /// Case-insensitive glob matcher supporting `*` (spans `/`) and `?`.
 pub fn glob_match(pattern: str, candidate: str) -> bool {
-    let p = lower_ascii(pattern)
-    let c = lower_ascii(candidate)
+    glob_match_folded(lower_ascii(pattern), lower_ascii(candidate))
+}
+
+/// Ignore patterns are normalized once when the list is compiled.
+priv fn glob_match_folded(p: str, c: str) -> bool {
     let pi: u64 = 0
     let ci: u64 = 0
     let star_p: Option<u64> = .None
@@ -115,14 +118,14 @@ pub fn IgnoreList.excludes(list: IgnoreList, name: str, path: str) -> bool {
         }
     }
     for g in list.name_globs {
-        if glob_match(g, low_name) {
+        if glob_match_folded(g, low_name) {
             return true
         }
     }
     if !list.path_globs.is_empty() {
         let low_path = lower_ascii(path)
         for pg in list.path_globs {
-            if glob_match(pg, low_path) {
+            if glob_match_folded(pg, low_path) {
                 return true
             }
         }

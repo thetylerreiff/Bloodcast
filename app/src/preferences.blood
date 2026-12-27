@@ -1,0 +1,191 @@
+namespace app;
+
+/// A single surface for related controls. Hairlines belong inside the surface.
+priv fn preference_group(mut v: ui.View<Msg>, dark: bool) -> ui.Box {
+    ui.Box {
+        w: .Fill, h: .Hug,
+        style: v.style(style_card(dark).with_pad_all(1.0))
+    }
+}
+
+priv fn preference_rule(mut v: ui.View<Msg>, key: str, dark: bool) {
+    v.rect(key, ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0), style: v.style(style_separator(dark)) })
+}
+
+priv fn preference_heading(mut v: ui.View<Msg>, key: str, label: str, dark: bool) {
+    v.text(key, label, v.style(style_title(dark).with_color(col_text_secondary(dark))
+        .with_font(ui.Font.sized(14.0, ui.FACE_SEMIBOLD)).with_pad(ui.Insets { top: 12.0, left: 16.0 })))
+}
+
+priv fn preference_hint(mut v: ui.View<Msg>, key: str, label: str, dark: bool) {
+    v.text_box(key, label, .Fill, .Hug, v.style(style_subtitle(dark).with_pad(ui.Insets { left: 16.0, right: 16.0 })))
+}
+
+priv fn preference_label(dark: bool, right: f32) -> ui.Style {
+    ui.Style {
+        pad: ui.Insets { left: 43.0, right, top: 13.0, bottom: 13.0 },
+        text_align: .Some(ui.TextAlign.Left),
+        bg: .Some(ui.Color.clear()),
+        ..style_title(dark).with_font(ui.Font.sized(13.5, ui.FACE_MEDIUM))
+            .with_radius(6.0).with_hover_bg(if dark { neutral(36u8) } else { neutral(243u8) })
+    }
+}
+
+priv fn preference_overlay() -> ui.Box {
+    ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(15.0, 0.0) }
+}
+
+/// The entire row is one native-accessible switch, including its icon, text and thumb.
+priv fn settings_switch(mut v: ui.View<Msg>, key: str, icon: str, label: str, checked: bool, dark: bool, move action: Msg) {
+    let track = if checked { ui.Color.srgb(67u8, 93u8, 245u8, 1.0) }
+        else if dark { neutral(82u8) } else { neutral(159u8) }
+    let thumb = v.style(ui.Style.plain().with_radius(2.0).with_bg(neutral(255u8)))
+    v.stack(key, ui.Box { w: .Fill, h: ui.Sizing.fixed(43.0) }) { mut v =>
+        let owner = v.scope_id().child("track")
+        v.button_box("track", label, .Fill, .Fill, v.style(preference_label(dark, 50.0)), move action)
+        v.describe_switch(checked)
+        v.row("overlay", preference_overlay()) { mut v =>
+            v.decorative()
+            symbol(mut v, "icon", icon, 17.0, col_symbol(dark))
+            v.spacer("space", .Fill, .Hug)
+            let track_st = v.style(ui.Style { focus_for: owner, ..ui.Style.plain().with_radius(4.0).with_bg(track) })
+            v.row("knob", ui.Box {
+                w: ui.Sizing.fixed(25.0), h: ui.Sizing.fixed(16.0), pad: ui.Insets.all(2.0),
+                align: .Center, justify: if checked { .End } else { .Start }, style: track_st
+            }) { mut v =>
+                v.rect("thumb", ui.Box { w: ui.Sizing.fixed(12.0), h: ui.Sizing.fixed(12.0), style: thumb })
+            }
+        }
+    }
+}
+
+/// Keep the selected value in the row. Choices are built only while it is expanded.
+priv fn preference_picker(mut v: ui.View<Msg>, s: BloodcastApp, picker: PreferencePicker, dark: bool) {
+    let (key, icon, label, value) = match picker {
+        PreferencePicker.Shortcut => ("shortcut", "keyboard", "Launcher shortcut", core.hotkey_display(s.settings.hotkey))
+        PreferencePicker.Hyper => ("hyper", "command", "Hyper Key", core.hyper_key_label(s.settings.hyper_key))
+        PreferencePicker.EscapeKey => ("escape", "escape", "Escape key", escape_label(s.settings.escape_behavior))
+        PreferencePicker.Theme => ("theme", "circle.lefthalf.filled", "Theme", theme_label(s.settings.appearance))
+        PreferencePicker.History => ("limit", "clock", "History limit", "${s.clipboard.max_items} entries")
+        PreferencePicker.Gap => ("gap", "rectangle.split.2x1", "Window gap", "${s.settings.window_gap} pt")
+        PreferencePicker.Provider => ("active", "network", "Provider", core.ai_provider_label(s.settings.ai_config.provider))
+        PreferencePicker.None => return
+    }
+    let expanded = s.settings_picker == picker
+    let keycap = picker == PreferencePicker.Shortcut
+    let font = ui.Font.sized(13.5, ui.FACE_SEMIBOLD)
+    let right = v.measure_text(value, font) + 48.0
+    v.col(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        let owner = v.scope_id().child("header").child("toggle")
+        let list = v.scope_id().child("choices")
+        v.stack("header", ui.Box { w: .Fill, h: ui.Sizing.fixed(43.0) }) { mut v =>
+            v.button_box("toggle", label, .Fill, .Fill, v.style(preference_label(dark, right)), Msg.TogglePreference { picker, owner })
+            v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "${label}, ${value}")
+            if expanded {
+                v.on_key(.Down, ui.Mods {}, Msg.FocusEditorControl { id: list.child("item_0") })
+            } else {
+                v.on_key(.Down, ui.Mods {}, Msg.TogglePreference { picker, owner })
+            }
+            v.row("overlay", preference_overlay()) { mut v =>
+                v.decorative()
+                symbol(mut v, "icon", icon, 17.0, if expanded { col_accent(dark) } else { col_symbol(dark) })
+                v.spacer("space", .Fill, .Hug)
+                if keycap {
+                    let bevel = ui.Style.plain().with_radius(7.0).with_pad_all(2.0)
+                        .with_bg(if dark { neutral(9u8) } else { neutral(210u8) })
+                    v.row("bevel", ui.Box { w: .Hug, h: .Hug, style: v.style(bevel) }) { mut v =>
+                        v.row("key", ui.Box { w: .Hug, h: .Hug, style: v.style(style_keycap(dark).with_pad_xy(7.0, 3.0)) }) { mut v =>
+                            v.text("value", value, v.style(style_title(dark).with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM))))
+                        }
+                    }
+                } else {
+                    v.text("value", value, v.style(style_title(dark).with_font(font)))
+                    symbol(mut v, "expand", if expanded { "chevron.up" } else { "chevron.down" }, 9.0, col_symbol(dark))
+                }
+            }
+        }
+        if expanded {
+            preference_rule(mut v, "line", dark)
+            v.col("choices", ui.Box { w: .Fill, h: .Hug, gap: 1.0, pad: ui.Insets.xy(7.0, 6.0) }) { mut v =>
+                let choices = preference_choices(picker)
+                let count = choices.len()
+                for i in 0u64..count {
+                    let item = choices[i]
+                    let selected = item.label == value
+                    let st = style_row(selected, dark).with_pad_xy(12.0, 4.0)
+                        .with_color(if selected { col_accent(dark) } else { col_text_secondary(dark) })
+                        .with_font(ui.Font.sized(13.0, ui.FACE_MEDIUM))
+                    let title = if selected { "✓   ${item.label}" } else { item.label.clone() }
+                    v.button_box("item_${i}", title, .Fill, ui.Sizing.fixed(28.0), v.style(st), item.action.clone())
+                    v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, item.label)
+                    let prev = if i == 0u64 { owner } else { list.child("item_${i - 1u64}") }
+                    let next = if i + 1u64 == count { owner } else { list.child("item_${i + 1u64}") }
+                    v.on_key(.Up, ui.Mods {}, Msg.FocusEditorControl { id: prev })
+                    v.on_key(.Down, ui.Mods {}, Msg.FocusEditorControl { id: next })
+                }
+            }
+        }
+    }
+}
+
+priv struct PreferenceChoice {
+    pub label: str
+    pub action: Msg
+}
+
+priv fn theme_label(mode: core.AppearanceMode) -> str {
+    match mode {
+        core.AppearanceMode.System => "System"
+        core.AppearanceMode.Dark => "Dark"
+        core.AppearanceMode.Light => "Light"
+    }
+}
+
+priv fn escape_label(behavior: core.EscapeBehavior) -> str {
+    if behavior == core.EscapeBehavior.StepBack { "Go back" } else { "Close launcher" }
+}
+
+priv fn preference_choices(picker: PreferencePicker) -> Vec<PreferenceChoice> {
+    let items: Vec<PreferenceChoice> = []
+    match picker {
+        PreferencePicker.Shortcut => {
+            for key in core.hotkey_presets() {
+                items.push(PreferenceChoice { label: core.hotkey_display(key), action: Msg.SetHotkey { hotkey: key.clone() } })
+            }
+        }
+        PreferencePicker.Hyper => {
+            for source in [core.HyperKeySource.Disabled, core.HyperKeySource.RightCommand, core.HyperKeySource.CapsLock,
+                core.HyperKeySource.RightOption, core.HyperKeySource.RightControl, core.HyperKeySource.RightShift] {
+                items.push(PreferenceChoice { label: core.hyper_key_label(source), action: Msg.SetHyperKey { source } })
+            }
+        }
+        PreferencePicker.EscapeKey => {
+            for behavior in [core.EscapeBehavior.StepBack, core.EscapeBehavior.CloseAndPopToRoot] {
+                items.push(PreferenceChoice { label: escape_label(behavior), action: Msg.SetEscapeBehavior { behavior } })
+            }
+        }
+        PreferencePicker.Theme => {
+            for mode in [core.AppearanceMode.System, core.AppearanceMode.Light, core.AppearanceMode.Dark] {
+                items.push(PreferenceChoice { label: theme_label(mode), action: Msg.SetAppearance { mode } })
+            }
+        }
+        PreferencePicker.History => {
+            for limit in [25u64, 50u64, 100u64, 200u64, 500u64] {
+                items.push(PreferenceChoice { label: "${limit} entries", action: Msg.SetClipboardLimit { limit } })
+            }
+        }
+        PreferencePicker.Gap => {
+            for gap in [0i64, 6i64, 8i64, 12i64] {
+                items.push(PreferenceChoice { label: "${gap} pt", action: Msg.SetWindowGap { gap } })
+            }
+        }
+        PreferencePicker.Provider => {
+            for provider in [core.AiProviderKind.Ollama, core.AiProviderKind.OpenAI, core.AiProviderKind.Anthropic,
+                core.AiProviderKind.OpenRouter, core.AiProviderKind.Custom] {
+                items.push(PreferenceChoice { label: core.ai_provider_label(provider), action: Msg.SetAiProvider { provider } })
+            }
+        }
+        PreferencePicker.None => {}
+    }
+    items
+}

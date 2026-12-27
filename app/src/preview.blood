@@ -1,0 +1,96 @@
+namespace app;
+
+/// Quick Look is opt-in. Keep the selected path as the identity so a background
+/// refresh cannot silently start previewing a different document.
+priv fn preview_action(s: BloodcastApp) -> MenuRowItem {
+    MenuRowItem {
+        title: if s.preview_path.is_empty() { "Quick Look" } else { "Close Quick Look" }
+        destructive: false
+        kind: MenuActionKind.QuickLook
+    }
+}
+
+priv fn toggle_preview(mut s: BloodcastApp) {
+    if s.preview_path.is_empty() {
+        let .Some(path) = selected_path(s, false) else { return }
+        s.preview_path = move path
+        s.palette.status_message = ""
+    } else {
+        s.preview_path = ""
+    }
+    s.needs_focus_search = true
+    s.needs_scroll_sync = true
+}
+
+priv fn is_preview_selection(s: BloodcastApp) -> bool {
+    if s.palette.mode == core.PaletteMode.FileSearch && s.palette.selection < s.file_results.len() {
+        return s.preview_path == s.file_results[s.palette.selection].path
+    }
+    if s.palette.mode == core.PaletteMode.Launcher && selected_entry(s) is .Some(e) {
+        return (e.kind == core.EntryKind.File || e.kind == core.EntryKind.Folder) && e.target == s.preview_path
+    }
+    false
+}
+
+priv fn move_preview(mut s: BloodcastApp, down: bool) {
+    let count = current_row_count(s)
+    let i = s.palette.clamped_selection(count)
+    for _ in 0u64..count {
+        i = if down { (i + 1u64) % count } else { (i + count - 1u64) % count }
+        if s.palette.mode == core.PaletteMode.Launcher {
+            let kind = s.ranked_cache[i].entry.kind
+            if kind != core.EntryKind.File && kind != core.EntryKind.Folder { continue }
+        }
+        s.palette.selection = i
+        s.preview_path = selected_path(s, false) ?? ""
+        s.needs_scroll_sync = true
+        return
+    }
+}
+
+priv fn draw_preview(mut v: ui.View<Msg>, s: BloodcastApp, dark: bool, title_st: ui.StyleId, sub_st: ui.StyleId) {
+    v.col("preview", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("title", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            draw_file_icon(mut v, "icon", s.preview_path)
+            let parts = s.preview_path.split("/")
+            let name = fit_text(mut v, parts[parts.len() - 1u64], 420.0, 14.0)
+            v.text_box("name", name, .Fill, .Hug, title_st)
+            v.text("hint", "↑ ↓  Browse", sub_st)
+            v.button_styled("close", "Close   Esc", v.style(style_secondary_btn(dark)), Msg.BackOrClear)
+        }
+        v.rect("content", ui.Box { w: .Fill, h: .Fill, style: v.style(style_card(dark)) })
+        v.describe(0u8, "Quick Look")
+    }
+}
+
+priv fn native_preview_path(s: BloodcastApp) -> str {
+    let folder = if s.palette.mode == core.PaletteMode.FileSearch {
+        s.palette.selection < s.file_results.len() && s.file_results[s.palette.selection].is_dir
+    } else if selected_entry(s) is .Some(e) { e.kind == core.EntryKind.Folder } else { false }
+    if folder && !s.preview_path.ends_with("/") { "${s.preview_path}/" } else { s.preview_path.clone() }
+}
+
+priv fn sync_file_preview(mut runner: ui.app.Runner<WinId, Msg>, mut s: BloodcastApp) -> bool needs { MacHost } {
+    let host = runner.window_handle(WinId.Palette)
+    let show = host != 0u64 && s.palette_visible && !s.preview_path.is_empty()
+        && s.open_menu == OpenMenu.None && s.confirm_dialog.is_none()
+    if s.preview_host != 0u64 && (!show || s.preview_host != host) {
+        let _ = MacHost.preview_hide(s.preview_host)
+        s.preview_host = 0u64
+    }
+    if !show { return false }
+    let id = draft_host_id().child("preview").child("content")
+    let .Some(frame) = editor_frame(mut runner, WinId.Palette, id) else { return false }
+    let (r, _) = frame
+    let dark = if is_dark_theme(s) { 1u64 } else { 0u64 }
+    if MacHost.preview_sync(host, r.x, r.y, r.w, r.h, native_bytes(native_preview_path(s)).view_of(), dark) == 0u64 {
+        let _ = MacHost.preview_hide(host)
+        s.preview_host = 0u64
+        s.preview_path = ""
+        s.palette.status_message = "Quick Look couldn’t display this item"
+        s.needs_scroll_sync = true
+        return true
+    }
+    s.preview_host = host
+    false
+}

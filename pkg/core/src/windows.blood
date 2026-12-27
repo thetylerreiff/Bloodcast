@@ -131,18 +131,160 @@ pub fn window_command_catalog() -> Vec<WindowCommandDef> {
     ]
 }
 
-/// Pure window geometry calculator with configurable edge/tile gap.
+// Bound desktop points and dimensions to signed 32 bits. This leaves room for
+// edge sums, overlap areas and rounded products in the i64 geometry below.
+priv fn valid_window_rect(r: WindowRect) -> bool {
+    let limit = std.i32.MAX.to_i64()
+    let low = std.i32.MIN.to_i64()
+    r.w > 0 && r.w <= limit && r.h > 0 && r.h <= limit &&
+        r.x >= low && r.x <= limit - (r.w - 1) &&
+        r.y >= low && r.y <= limit - (r.h - 1)
+}
+
+priv fn fit_window(r: WindowRect, bounds: WindowRect) -> WindowRect {
+    let w = std.num.min(r.w, bounds.w)
+    let h = std.num.min(r.h, bounds.h)
+    WindowRect {
+        x: std.num.clamp(r.x, bounds.x, bounds.x + bounds.w - w)
+        y: std.num.clamp(r.y, bounds.y, bounds.y + bounds.h - h)
+        w: w
+        h: h
+    }
+}
+
+// Negative intersection lengths give the distance between disjoint edges.
+// Equal areas or distances keep the first screen (primary first).
+priv fn window_screen(screens: [WindowRect], r: WindowRect) -> WindowRect {
+    let best = screens[0]
+    let area: i64 = -1
+    let distance = 0.0
+    for s in screens {
+        let w = std.num.min(s.x + s.w, r.x + r.w) - std.num.max(s.x, r.x)
+        let h = std.num.min(s.y + s.h, r.y + r.h) - std.num.max(s.y, r.y)
+        let overlap = std.num.max(w, 0) * std.num.max(h, 0)
+        let dx = std.num.min(w, 0).to_f64()
+        let dy = std.num.min(h, 0).to_f64()
+        let d = dx * dx + dy * dy
+        if overlap > area || (overlap == area && d < distance) {
+            best = s
+            area = overlap
+            distance = d
+        }
+    }
+    best
+}
+
+// The original may span adjacent work areas. Cover it in horizontal strips,
+// advancing only to the first bottom edge of the displays used in each strip.
+priv fn window_reachable(screens: [WindowRect], r: WindowRect) -> bool {
+    let y = r.y
+    while y < r.y + r.h {
+        let x = r.x
+        let bottom = r.y + r.h
+        while x < r.x + r.w {
+            let start = x
+            for s in screens {
+                if s.y <= y && s.y + s.h > y && s.x <= x && s.x + s.w > x {
+                    x = s.x + s.w
+                    bottom = std.num.min(bottom, s.y + s.h)
+                }
+            }
+            if start == x { return false }
+        }
+        y = bottom
+    }
+    true
+}
+
+priv fn screen_before(a: WindowRect, b: WindowRect, forward: bool) -> bool {
+    if a.x == b.x {
+        return if forward { a.y < b.y } else { a.y > b.y }
+    }
+    if forward { a.x < b.x } else { a.x > b.x }
+}
+
+priv fn adjacent_screen(screens: [WindowRect], source: WindowRect, forward: bool) -> Option<WindowRect> {
+    let first = source
+    let next = source
+    for s in screens {
+        if screen_before(s, first, forward) { first = s }
+        if screen_before(source, s, forward) && (next == source || screen_before(s, next, forward)) {
+            next = s
+        }
+    }
+    if next != source { return .Some(next) }
+    if first != source { return .Some(first) }
+    .None
+}
+
+priv fn scale_points(points: i64, source: i64, target: i64) -> i64 {
+    (points * target + source / 2) / source
+}
+
+/// Visible work areas are primary first, in global top-left points. Coordinates
+/// and sizes must fit signed 32 bits. Display moves cycle left to right, then
+/// top to bottom for equal left edges. They scale existing margins with the
+/// display. Only ordinary layout commands apply the configured gap.
+pub fn plan_window_frame(cmd: WindowCommandID, screens: [WindowRect], current: WindowRect, original: Option<WindowRect>, gap: i64) -> Option<WindowRect> {
+    if screens.len() == 0 || !valid_window_rect(current) { return .None }
+    for s in screens {
+        if !valid_window_rect(s) { return .None }
+    }
+    if cmd is .Restore {
+        let .Some(saved) = original else { return .None }
+        if !valid_window_rect(saved) { return .None }
+        if window_reachable(screens, saved) { return .Some(saved) }
+        return .Some(fit_window(saved, window_screen(screens, saved)))
+    }
+    let source = window_screen(screens, current)
+    if cmd is .NextDisplay | .PreviousDisplay {
+        let .Some(target) = adjacent_screen(screens, source, cmd is .NextDisplay) else { return .None }
+        let r = fit_window(current, source)
+        let scaled = WindowRect {
+            x: target.x + scale_points(r.x - source.x, source.w, target.w)
+            y: target.y + scale_points(r.y - source.y, source.h, target.h)
+            w: std.num.max(1, scale_points(r.w, source.w, target.w))
+            h: std.num.max(1, scale_points(r.h, source.h, target.h))
+        }
+        return .Some(fit_window(scaled, target))
+    }
+    tile_window(cmd, source, current, gap)
+}
+
+/// Single-screen compatibility API. Unsupported actions leave the frame alone.
 pub fn compute_window_frame(cmd: WindowCommandID, screen: WindowRect, cur: WindowRect, gap: i64) -> WindowRect {
+    if !valid_window_rect(screen) || !valid_window_rect(cur) { return cur }
+    tile_window(cmd, screen, cur, gap) ?? cur
+}
+
+priv fn tile_window(cmd: WindowCommandID, screen: WindowRect, cur: WindowRect, requested_gap: i64) -> Option<WindowRect> {
+    // Reserve a point per cell before sharing space between outer and inner gaps.
+    let columns: i64 = match cmd {
+        .FirstThird | .CenterThird | .LastThird | .FirstTwoThirds | .LastTwoThirds => 3
+        .LeftHalf | .RightHalf | .TopLeftQuarter | .TopRightQuarter | .BottomLeftQuarter | .BottomRightQuarter => 2
+        _ => 1
+    }
+    let rows: i64 = match cmd {
+        .TopHalf | .BottomHalf | .TopLeftQuarter | .TopRightQuarter | .BottomLeftQuarter | .BottomRightQuarter => 2
+        _ => 1
+    }
+    // A fractional size rounded down needs at least two available points.
+    let fractional = cmd is .AlmostMaximize | .ReasonableSize
+    let min_w = if fractional || (cmd is .FirstThreeFourths | .LastThreeFourths | .CenterHalf | .CenterTwoThirds) { 2 } else { columns }
+    let min_h = if fractional { 2 } else { rows }
+    if screen.w < min_w || screen.h < min_h { return .None }
+    let max_gap = std.num.min((screen.w - min_w) / (columns + 1), (screen.h - min_h) / (rows + 1))
+    let gap = std.num.clamp(requested_gap, 0, max_gap)
     let sx = screen.x + gap
     let sy = screen.y + gap
-    let sw = if screen.w > gap * 2 { screen.w - gap * 2 } else { screen.w }
-    let sh = if screen.h > gap * 2 { screen.h - gap * 2 } else { screen.h }
+    let sw = screen.w - gap * 2
+    let sh = screen.h - gap * 2
     let half_w = (sw - gap) / 2
     let half_h = (sh - gap) / 2
     let third_w = (sw - gap * 2) / 3
     let nudge = 48
 
-    match cmd {
+    let result = match cmd {
         WindowCommandID.LeftHalf => WindowRect { x: sx, y: sy, w: half_w, h: sh }
         WindowCommandID.RightHalf => WindowRect { x: sx + half_w + gap, y: sy, w: sw - half_w - gap, h: sh }
         WindowCommandID.TopHalf => WindowRect { x: sx, y: sy, w: sw, h: half_h }
@@ -160,10 +302,7 @@ pub fn compute_window_frame(cmd: WindowCommandID, screen: WindowRect, cur: Windo
         WindowCommandID.CenterThird => WindowRect { x: sx + third_w + gap, y: sy, w: third_w, h: sh }
         WindowCommandID.LastThird => WindowRect { x: sx + (third_w + gap) * 2, y: sy, w: sw - (third_w + gap) * 2, h: sh }
         WindowCommandID.FirstTwoThirds => WindowRect { x: sx, y: sy, w: third_w * 2 + gap, h: sh }
-        WindowCommandID.LastTwoThirds => {
-            let w = third_w * 2 + gap
-            WindowRect { x: sx + (sw - w), y: sy, w: w, h: sh }
-        }
+        WindowCommandID.LastTwoThirds => WindowRect { x: sx + third_w + gap, y: sy, w: sw - third_w - gap, h: sh }
         WindowCommandID.Maximize => WindowRect { x: sx, y: sy, w: sw, h: sh }
         WindowCommandID.AlmostMaximize => {
             let w = (sw * 9) / 10
@@ -198,41 +337,29 @@ pub fn compute_window_frame(cmd: WindowCommandID, screen: WindowRect, cur: Windo
             let nh = if cur.h + dh > sh { sh } else { cur.h + dh }
             let nx = cur.x - (nw - cur.w) / 2
             let ny = cur.y - (nh - cur.h) / 2
-            clamp_rect(WindowRect { x: nx, y: ny, w: nw, h: nh }, sx, sy, sw, sh)
+            WindowRect { x: nx, y: ny, w: nw, h: nh }
         }
         WindowCommandID.MakeSmaller => {
             let dw = sw / 10
             let dh = sh / 10
-            let nw = if cur.w - dw < 320 { 320 } else { cur.w - dw }
-            let nh = if cur.h - dh < 240 { 240 } else { cur.h - dh }
+            let nw = std.num.min(cur.w, std.num.max(320, cur.w - dw))
+            let nh = std.num.min(cur.h, std.num.max(240, cur.h - dh))
             let nx = cur.x + (cur.w - nw) / 2
             let ny = cur.y + (cur.h - nh) / 2
             WindowRect { x: nx, y: ny, w: nw, h: nh }
         }
-        WindowCommandID.MoveLeft => clamp_rect(WindowRect { x: cur.x - nudge, y: cur.y, w: cur.w, h: cur.h }, sx, sy, sw, sh)
-        WindowCommandID.MoveRight => clamp_rect(WindowRect { x: cur.x + nudge, y: cur.y, w: cur.w, h: cur.h }, sx, sy, sw, sh)
-        WindowCommandID.MoveUp => clamp_rect(WindowRect { x: cur.x, y: cur.y - nudge, w: cur.w, h: cur.h }, sx, sy, sw, sh)
-        WindowCommandID.MoveDown => clamp_rect(WindowRect { x: cur.x, y: cur.y + nudge, w: cur.w, h: cur.h }, sx, sy, sw, sh)
+        WindowCommandID.MoveLeft => WindowRect { x: cur.x - nudge, y: cur.y, w: cur.w, h: cur.h }
+        WindowCommandID.MoveRight => WindowRect { x: cur.x + nudge, y: cur.y, w: cur.w, h: cur.h }
+        WindowCommandID.MoveUp => WindowRect { x: cur.x, y: cur.y - nudge, w: cur.w, h: cur.h }
+        WindowCommandID.MoveDown => WindowRect { x: cur.x, y: cur.y + nudge, w: cur.w, h: cur.h }
         WindowCommandID.MoveToLeftEdge => WindowRect { x: sx, y: cur.y, w: cur.w, h: cur.h }
         WindowCommandID.MoveToRightEdge => WindowRect { x: sx + sw - cur.w, y: cur.y, w: cur.w, h: cur.h }
         WindowCommandID.MoveToTopEdge => WindowRect { x: cur.x, y: sy, w: cur.w, h: cur.h }
         WindowCommandID.MoveToBottomEdge => WindowRect { x: cur.x, y: sy + sh - cur.h, w: cur.w, h: cur.h }
-        _ => cur
+        _ => return .None
     }
-}
-
-priv fn clamp_rect(r: WindowRect, sx: i64, sy: i64, sw: i64, sh: i64) -> WindowRect {
-    let x = if r.x < sx { sx } else if r.x + r.w > sx + sw { sx + sw - r.w } else { r.x }
-    let y = if r.y < sy { sy } else if r.y + r.h > sy + sh { sy + sh - r.h } else { r.y }
-    WindowRect { x: x, y: y, w: r.w, h: r.h }
-}
-
-/// An open macOS application window for the Window Switcher.
-@derive(Eq)
-pub struct OpenWindowInfo {
-    pub app_name: str
-    pub window_title: str
-    pub window_index: u64
+    if result.w <= 0 || result.h <= 0 { return .None }
+    .Some(fit_window(result, WindowRect { x: sx, y: sy, w: sw, h: sh }))
 }
 
 /// One window slot inside a saved Window Layout or Room.

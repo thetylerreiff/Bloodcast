@@ -1,0 +1,143 @@
+namespace app;
+
+/// A worker builds a new index while the last complete snapshot stays searchable.
+/// The revision also invalidates results arriving after a preference change or Trash.
+@derive(Copy)
+priv struct IndexRequest {
+    revision: u64
+    apps: bool
+    files: bool
+}
+
+priv enum IndexUpdate {
+    Apps { revision: u64, entries: Vec<core.AppEntry> }
+    Files { revision: u64, files: fileindex.FileIndex }
+}
+
+/// The first scan, change notifications and all refreshes use exactly the same roots.
+priv fn app_directories(home: str) -> Vec<str> {
+    [
+        "/Applications"
+        "/System/Applications"
+        "/System/Volumes/Preboot/Cryptexes/App/System/Applications"
+        std.path.join(home, "Applications")
+    ]
+}
+
+priv fn request_apps(mut s: BloodcastApp) {
+    s.index_revision += 1u64
+    s.refreshing_apps = true
+}
+
+priv fn request_index(mut s: BloodcastApp) {
+    if !s.settings.file_search_enabled || s.indexing { return }
+    s.index_revision += 1u64
+    s.indexing = true
+}
+
+priv fn reset_index(mut s: BloodcastApp) {
+    s.index_revision += 1u64
+    s.indexing = s.settings.file_search_enabled
+    s.files = fileindex.FileIndex.new()
+    s.file_results.clear()
+}
+
+priv fn install_index(mut s: BloodcastApp, move update: IndexUpdate) -> bool {
+    match move update {
+        IndexUpdate.Apps { revision, entries } => {
+            if revision != s.index_revision || !s.refreshing_apps { return false }
+            s.refreshing_apps = false
+            s.installed_apps = move entries
+            rebuild_catalog(mut s)
+            if s.palette.mode == core.PaletteMode.Launcher { refresh_after_discovery(mut s) }
+            return true
+        }
+        IndexUpdate.Files { revision, files } => {
+            if !s.indexing || !s.settings.file_search_enabled || revision != s.index_revision { return false }
+            s.indexing = false
+            s.files = move files
+        }
+    }
+    if s.palette.mode == core.PaletteMode.FileSearch {
+        let previous = selected_path(s, false)
+        refresh_file_results(mut s)
+        if previous is .Some(path) {
+            let found = for i in 0u64..s.file_results.len() {
+                if s.file_results[i].path == path { s.palette.selection = i; break true }
+            } else { false }
+            if !found { close_stale_actions(mut s) }
+        }
+        s.needs_scroll_sync = true
+    } else if s.palette.mode == core.PaletteMode.Launcher {
+        refresh_after_discovery(mut s)
+    }
+    true
+}
+
+/// Preserve the user's selection when background results change under an open menu.
+priv fn refresh_after_discovery(mut s: BloodcastApp) {
+    let keep = s.palette.selection != 0u64 || s.open_menu != OpenMenu.None || !s.preview_path.is_empty()
+    let old = if keep && selected_entry(s) is .Some(entry) { entry.id.clone() } else { "" }
+    refresh_launcher_cache(mut s)
+    if !old.is_empty() {
+        let found = for i in 0u64..s.ranked_cache.len() {
+            if s.ranked_cache[i].entry.id == old {
+                s.palette.selection = i
+                break true
+            }
+        } else { false }
+        if !found { close_stale_actions(mut s) }
+    }
+    s.needs_scroll_sync = true
+}
+
+priv fn close_stale_actions(mut s: BloodcastApp) {
+    if s.open_menu == OpenMenu.None && s.preview_path.is_empty() { return }
+    // A disappearing item must not leave actions pointed at its replacement.
+    s.open_menu = OpenMenu.None
+    s.menu_query = ""
+    s.preview_path = ""
+    s.needs_focus_search = true
+    s.palette.status_message = "The selected item is no longer available"
+}
+
+priv fn index_worker(home: str, requests: std.sync.Channel<IndexRequest>, ready: std.sync.Channel<IndexUpdate>) needs { std.sys.Fs } {
+    let roots = app_directories(home)
+    let ignore = fileindex.IgnoreList.defaults(home)
+    while true {
+        let request = try { requests.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        if requests.is_closed() { break }
+        // The newest request includes all unfinished work. An empty one cancels a scan.
+        if requests.len() != 0u64 { continue }
+        let revision = request.revision
+        if request.apps {
+            let entries = core.discover_apps(roots.view_of())
+            let _ = ready.send(IndexUpdate.Apps { revision, entries: move entries })
+        }
+        if !request.files { continue }
+        let fresh = fileindex.FileIndex.new()
+        let dirs: Vec<str> = ["Desktop", "Documents", "Downloads"]
+        for dir in dirs {
+            let depth = if dir == "Downloads" { 1u64 } else { 2u64 }
+            fileindex.crawl_while(mut fresh, std.path.join(home, dir), ignore, depth) {
+                !requests.is_closed() && requests.len() == 0u64
+            }
+        }
+        if requests.is_closed() { break }
+        if requests.len() == 0u64 {
+            let _ = ready.send(IndexUpdate.Files { revision, files: move fresh })
+        }
+    }
+}
+
+priv fn sync_index(mut s: BloodcastApp, mut sent: u64, requests: std.sync.Channel<IndexRequest>, ready: std.sync.Channel<IndexUpdate>) -> bool {
+    if sent != s.index_revision {
+        sent = s.index_revision
+        let _ = requests.send(IndexRequest { revision: sent, files: s.indexing, apps: s.refreshing_apps })
+    }
+    let changed = false
+    while ready.try_recv() is .Ok(scan) {
+        if install_index(mut s, move scan) { changed = true }
+    }
+    changed
+}

@@ -89,3 +89,83 @@ test "trailing operator keeps partial result" {
 
     assert evaluate("2 +").is_none()
 }
+
+priv fn expect_display(query: str, expected: str) {
+    let .Some(answer) = evaluate(query) else { assert false; return }
+    assert !result_is_error(answer)
+    assert result_display(answer) == expected
+}
+
+test "postfix percentages work in products, groups and arguments alongside modulo" {
+    expect_display("20%", "0.2")
+    expect_display("80 * 20%", "16")
+    expect_display("20% * 80", "16")
+    expect_display("80 / 20%", "400")
+    expect_display("(20%) * (50 + 30)", "16")
+    expect_display("max(5%, 12.5%)", "0.125")
+    expect_display("80 + 10% - 25%", "66")
+    expect_display("20%of80", "16")
+    expect_display("20% of (50 + 30)", "16")
+    expect_display("20% off 80", "64")
+    expect_display("17%5", "2")
+    expect_display("17 % (2 + 3)", "2")
+    assert evaluate("17 % 0").is_none()
+    assert evaluate("10 / 0%").is_none()
+    assert evaluate("20% of").is_none()
+    assert evaluate("20%%").is_none()
+}
+
+test "pasted thousands separators preserve function argument commas" {
+    expect_display("1,234,567.5 + 0.5", "1,234,568")
+    expect_display("(1,200 - 200) * 2", "2,000")
+    expect_display("20% of 1,000", "200")
+    expect_display("20% of (1,000 + 20)", "204")
+    expect_display("1,234.50 + 1,000.25", "2,234.75")
+    expect_display("1,000 m in km", "1 km")
+    expect_display("max(1,234) + 1,000", "1,234")
+    expect_display("min(max(1,234),500)", "234")
+    assert evaluate("1,000").is_none()
+    assert evaluate("12,34 + 1").is_none()
+    assert evaluate("1,2345 + 1").is_none()
+    assert evaluate("1234,567 + 1").is_none()
+    assert evaluate("1,234,56 + 1").is_none()
+    assert evaluate("1,23.45 + 1").is_none()
+    assert evaluate("1.2,345 + 1").is_none()
+    assert evaluate("10 USD to EUR").is_none()
+    assert evaluate(r"$100 to EUR").is_none()
+}
+
+test "powers bind more tightly than signs and support signed exponents" {
+    expect_display("-2^2", "-4")
+    expect_display("(-2)^2", "4")
+    expect_display("2^-2", "0.25")
+    expect_display("-2^3^2", "-512")
+    expect_display("log2(8) + log10(100)", "5")
+    expect_display("atan2(0, 1)", "0")
+    expect_display("255 to base16", "0xff")
+    assert evaluate("log20(8)").is_none()
+}
+
+test "small copied results keep their magnitude and decimals stay readable" {
+    let .Some(tiny) = evaluate("1 / 10000000000") else { assert false; return }
+    assert result_display(tiny) == "1e-10"
+    assert result_copy_text(tiny) == "1e-10"
+    let .Some(unit) = evaluate("1 B to TB") else { assert false; return }
+    assert result_display(unit) == "1e-12 TB"
+    assert result_copy_text(unit) == "1e-12 TB"
+    let .Some(fraction) = evaluate("0.1 + 0.2") else { assert false; return }
+    assert result_display(fraction) == "0.3"
+    assert result_copy_text(fraction) == "0.3"
+    assert format_copy(1.0000000001) == "1.0000000001"
+    assert format_copy(-1.0e-10) == "-1e-10"
+}
+
+test "copied temperature symbols round trip as input and output units" {
+    let .Some(fahrenheit) = evaluate("100°C to °F") else { assert false; return }
+    assert result_copy_text(fahrenheit) == "212 °F"
+    expect_display("${result_copy_text(fahrenheit)} in °C", "100 °C")
+    expect_display("-40°f to c", "-40 °C")
+    assert evaluate("30° to c").is_none()
+    assert evaluate("100 °ft to m").is_none()
+    assert evaluate("10 kg to °lb").is_none()
+}

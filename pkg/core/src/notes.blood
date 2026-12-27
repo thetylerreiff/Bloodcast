@@ -11,21 +11,14 @@ pub struct NoteDocument {
 
 /// Derive a clean single-line display title from the first non-empty line of markdown.
 pub fn derive_note_title(body: str) -> str {
-    let lines = body.lines()
-    for line in lines {
-        let t = line.trim()
-        if t.is_empty() {
-            continue
-        }
-        // Strip leading markdown heading markers `# `
-        let i: u64 = 0
-        while i < t.len() && (t.byte(i) == '#' || t.byte(i) == ' ') {
-            i += 1u64
-        }
-        if i < t.len() {
-            let tail: view str = t[i..t.len()]
-            return tail.trim()
-        }
+    let start = 0u64
+    for i in 0u64..=body.len() {
+        if i < body.len() && body.byte(i) != '\n' && body.byte(i) != '\r' { continue }
+        let t = std.text.trim_view(body[start..i])
+        start = i + 1u64
+        let j: u64 = 0
+        while j < t.len() && (t.byte(j) == '#' || t.byte(j) == ' ') { j += 1u64 }
+        if j < t.len() { return t[j..t.len()].trim() }
     }
     "Untitled Note"
 }
@@ -111,6 +104,13 @@ pub fn NotesStore.toggle_pin(mut store: NotesStore, id: u64) -> bool {
     false
 }
 
+pub fn NotesStore.note_view(store: NotesStore, id: u64) -> Option<view NoteDocument> {
+    for i in 0u64..store.notes.len() {
+        if store.notes[i].id == id { return store.notes.get_view(i) }
+    }
+    .None
+}
+
 pub fn NotesStore.find_by_id(store: NotesStore, id: u64) -> Option<NoteDocument> {
     for n in store.notes {
         if n.id == id {
@@ -144,16 +144,18 @@ pub fn load_notes(path: str) -> NotesStore needs { std.sys.Fs } {
 }
 
 pub fn NotesStore.search(store: NotesStore, query: str) -> Vec<NoteDocument> {
-    let q = query.trim()
     let out: Vec<NoteDocument> = []
-    for n in store.notes {
-        if q.is_empty() || fuzzy_match(q, n.body).is_some() {
-            out.push(NoteDocument {
-                id: n.id
-                body: n.body.clone()
-                pinned: n.pinned
-                updated_epoch_s: n.updated_epoch_s
-            })
+    for i in move store.search_indices(query) { out.push(store.notes[i].clone()) }
+    out
+}
+
+pub fn NotesStore.search_indices(store: NotesStore, query: str) -> Vec<u64> {
+    let q = std.text.trim_view(query)
+    let out: Vec<u64> = []
+    for i in 0u64..store.notes.len() {
+        let item = store.notes[i]
+        if q.is_empty() || match_trimmed(q, item.body).is_some() {
+            out.push(i)
         }
     }
     out

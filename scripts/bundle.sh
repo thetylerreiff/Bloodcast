@@ -11,6 +11,12 @@ profile="${1:-release}"
 bin_out="build/bloodcast"
 mkdir -p build
 
+# Keep the SDK paired with the active Xcode linker when standalone CLT is newer.
+if [[ -z "${SDKROOT:-}" ]]; then
+  SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+  export SDKROOT
+fi
+
 if [[ "$profile" == "release" ]]; then
   blood build app.main -o "$bin_out"
 else
@@ -75,7 +81,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>Bloodcast automates window management, system actions, and menu bar search.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Bloodcast sends commands to System Events, Finder, Music, or Spotify when you run a system action.</string>
   <key>NSCalendarsUsageDescription</key><string>Bloodcast displays upcoming events and video meeting links in My Schedule.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Bloodcast displays upcoming events and video meeting links in My Schedule.</string>
   <key>BloodcastUpdateChannel</key><string>$channel</string>

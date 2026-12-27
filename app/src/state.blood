@@ -25,12 +25,18 @@ pub enum SettingsTab {
     About
 }
 
+/// Only one group of preference choices is expanded at a time.
+@derive(Copy, Eq)
+pub enum PreferencePicker { None, Shortcut, Hyper, EscapeKey, Theme, History, Gap, Provider }
+
 /// Which popover menu is currently open inside the palette (at most one at a time).
 @derive(Copy, Eq)
 pub enum OpenMenu {
     None
     Actions
     AppMenu
+    SetAlias
+    SetHotkey
 }
 
 /// Action identifier executed from the ⌘K Actions menu or ≡ App menu.
@@ -38,11 +44,16 @@ pub enum OpenMenu {
 pub enum MenuActionKind {
     PrimaryActivate
     RevealInFinder
+    QuickLook
     CopyPathOrTarget
     ToggleFavorite
+    SetAlias
+    SetHotkey
+    ResetEntryRanking
     HideFromSearch
     OpenUninstall
-    CopyClip
+    CopySelection
+    PasteSelection
     ToggleClipPin
     DeleteClip
     ClearUnpinnedClips
@@ -60,10 +71,12 @@ pub enum MenuActionKind {
     EditCustomCommand
     DeleteCustomCommand
     MoveFileToTrash
-    CopyEmoji
     ToggleEmojiPin
     OpenSettingsWindow
     OpenAiChatWindow
+    RerunCommand
+    RefreshResults
+    StopJob
     ToggleAppearanceMode
     ExportBackup
     ImportBackup
@@ -75,7 +88,6 @@ pub enum MenuActionKind {
 @derive(Eq)
 pub struct MenuRowItem {
     pub title: str
-    pub shortcut: str
     pub destructive: bool
     pub kind: MenuActionKind
 }
@@ -96,6 +108,15 @@ pub enum ConfirmTarget {
     DeleteQuicklink { id: u64 }
     DeleteNote { id: u64 }
     DeleteCustomCommand { id: u64 }
+    DeleteClip { id: u64 }
+    DeleteLayout { id: u64 }
+    DeleteRoom { id: u64 }
+    ResetRanking
+    ClearClips
+    LimitClips { limit: u64 }
+    DeleteConversation { id: u64 }
+    RemoveApiKey { account: str }
+    RestoreBackup
     TrashPaths { paths: Vec<str> }
 }
 
@@ -107,10 +128,10 @@ pub enum OsAction {
     MoveToTrash { paths: Vec<str> }
     CopyToPasteboard { text: str }
     CopyAndPaste { text: str }
-    ExpandAndPasteSnippet { template: str, paste: bool }
+    ExpandAndPasteSnippet { template: str, paste: bool, arguments: Vec<core.TemplateArgument> }
     PollClipboard
+    ResetPasteboard
     WarmBackgroundData
-    ReindexFiles
     RunSystemAction { id: core.SystemActionID }
     RunWindowCommand { cmd: core.WindowCommandID }
     ApplyWindowLayout { layout: core.WindowLayout }
@@ -118,21 +139,21 @@ pub enum OsAction {
     SyncHyperKey
     RequestAccessibilityPermission
     ToggleLaunchAtLogin
-    SaveAiApiKeyToKeychain
+    PromptAiApiKey
     LoadAiApiKeyFromKeychain
-    ClearAiApiKeyFromKeychain
+    ClearAiApiKeyFromKeychain { account: str }
     PollMacHost
     RunAppleShortcut { name: str }
-    RefreshOpenWindows
-    FocusWindow { app_name: str, window_index: u64 }
-    RefreshMenuItems
-    ClickMenuItem { app_name: str, menu_path: str }
+    ReadAccess { mode: u64 }
+    ActivateAccess { mode: u64, token: u64 }
+    CancelAccess { mode: u64 }
     RefreshCalendar
     LookupDictionary { word: str }
     RunShellCommand { title: str, script: str, arg1: str, mode: core.CommandOutputMode }
     ScanUninstall { app_name: str, app_path: str }
     AskQuickAi { prompt: str }
-    SendAiChat { conv_id: u64, prompt: str }
+    SendAiChat { conv_id: u64 }
+    CancelJob { kind: JobKind }
     RunAiQuickAction { action: core.AiQuickAction }
     SaveSettings
     SaveUsage
@@ -156,6 +177,13 @@ pub enum Msg {
     QueryChanged { text: str }
     MoveUp
     MoveDown
+    MoveHorizontal { delta: i64 }
+    JumpPage { down: bool }
+    JumpSection { down: bool }
+    MoveFavorite { down: bool }
+    GoBack
+    PopToRoot
+    Dismiss
     SelectRow { index: u64 }
     Activate
     ActivateRow { index: u64 }
@@ -173,6 +201,7 @@ pub enum Msg {
     RunMenuAction { kind: MenuActionKind }
     ConfirmAccept
     ConfirmCancel
+    ClearFilter
     SetClipFilter { filter: core.ClipFilter }
     SetFileFilter { filter: fileindex.FileFilter }
     SetEmojiCategory { category: core.EmojiCategory }
@@ -190,9 +219,9 @@ pub enum Msg {
     QuicklinkDraftLink { text: str }
     QuicklinkDraftAlias { text: str }
     SaveQuicklinkDraft
-    QuicklinkArgChanged { text: str }
-    SubmitQuicklinkArg
-    CancelQuicklinkArg
+    ArgumentChanged { text: str }
+    SubmitArgument
+    CancelArgument
     CustomCmdDraftName { text: str }
     CustomCmdDraftScript { text: str }
     CustomCmdDraftArg { text: str }
@@ -203,16 +232,32 @@ pub enum Msg {
     // Feature triggers
     QuickAiRunAction { action: core.AiQuickAction }
     CopyQuickAi
+    RetryQuickAi
+    RetryChat
+    StopJob { kind: JobKind }
     RerunLastCommand
     CopyCommandOutput
-    RefreshWindows
-    RefreshMenus
-    RefreshCalendar
+    RefreshResults
+    OpenCalendarSettings
+    ExpireSchedule
+    JoinMeeting { url: str }
+    ToggleUninstallPath { index: u64 }
     TriggerUninstallTrash
     // Sibling windows (Settings, Notes, AI Chat)
     OpenSettingsWin { tab: SettingsTab }
     CloseSettingsWin
     SelectSettingsTab { tab: SettingsTab }
+    TogglePreference { picker: PreferencePicker, owner: ui.Id }
+    SetEscapeBehavior { behavior: core.EscapeBehavior }
+    SetClipboardLimit { limit: u64 }
+    SearchSettings { text: str }
+    MoveSettingsTab { down: bool }
+    EditSettingsSnippet { id: Option<u64> }
+    EditSettingsQuicklink { id: Option<u64> }
+    DeleteSettingsItem { tab: SettingsTab, id: u64 }
+    SidebarQuery { win: WinId, text: str }
+    MoveSidebar { win: WinId, down: bool }
+    CopyChatMessage { id: u64, index: u64 }
     OpenNotesWin
     CloseNotesWin
     NotesWinSelect { id: u64 }
@@ -230,11 +275,21 @@ pub enum Msg {
     SetAppearance { mode: core.AppearanceMode }
     SetHotkey { hotkey: str }
     SetHyperKey { source: core.HyperKeySource }
+    OpenInputMonitoring
     RequestAccessibilityPermission
     ToggleLaunchAtLogin
     ToggleCompactMode
     ToggleAutoPaste
+    ToggleClipboardCapture
+    ExcludedAppChanged { text: str }
+    ExcludeClipboardApp
+    AllowClipboardApp { name: str }
+    RequestClearClips
+    RequestImport
+    RespondToDialog { win: WinId, accept: bool }
     ToggleHideOnBlur
+    SetDockIcon { visible: bool }
+    SetMenuBarIcon { visible: bool }
     ToggleSuggestions
     ToggleCalculator
     ToggleFileSearch
@@ -243,8 +298,8 @@ pub enum Msg {
     SetAiProvider { provider: core.AiProviderKind }
     SetAiModel { text: str }
     SetAiBaseUrl { text: str }
-    SetAiApiKey { text: str }
-    SaveAiApiKey
+    SetAiEnabled { enabled: bool }
+    EditAiApiKey
     ClearAiApiKey
     ResetLearnedRanking
     UnhideEntry { id: str }
@@ -267,12 +322,15 @@ pub enum Msg {
     DeleteLayout { id: u64 }
     EnterRoom { id: u64 }
     DeleteRoom { id: u64 }
+    RefreshApplications
     ReindexFilesNow
+    CheckIndex
     WarmBackgroundData
     PaletteWindowChanged { focused: bool }
     PollClipboardTick
     MacHostEvent
     FocusSearch
+    FocusEditorControl { id: ui.Id }
     Quit
 }
 
@@ -281,7 +339,13 @@ pub struct BloodcastApp {
     pub palette: core.PaletteState
     pub settings: core.Settings
     pub installed_apps: Vec<core.AppEntry>
+    pub watching_apps: bool = false
+    pub refreshing_apps: bool = false
     pub apple_shortcuts: Vec<str>
+    pub discovering_shortcuts: bool = false
+    pub running_shortcut: bool = false
+    pub system_job: Option<SystemJob> = .None
+    pub input_level: i64 = 50
     pub usage: Map<str, u64>
     pub clipboard: core.ClipboardStore
     pub calc_history: core.CalcHistoryStore
@@ -291,22 +355,52 @@ pub struct BloodcastApp {
     pub notes: core.NotesStore
     pub custom_commands: core.CustomCommandStore
     pub calendar: core.CalendarStore
+    pub calendar_state: LoadState = LoadState.Idle
+    pub join_on_load: bool = false
+    pub dict_state: LoadState = LoadState.Idle
     pub ai_chats: core.AiChatStore
+    pub window_action: Option<WindowAction> = .None
+    pub layout_feedback: str = ""
     pub layouts: core.WindowLayoutStore
     pub rooms: core.RoomStore
     pub files: fileindex.FileIndex
-    pub open_windows: Vec<core.OpenWindowInfo>
-    pub menu_items: Vec<str>
+    pub indexing: bool = false
+    pub index_revision: u64 = 0u64
+    pub file_results: Vec<fileindex.FileSearchResult>
+    pub preview_path: str = ""
+    pub preview_host: u64 = 0u64
+    pub access_state: LoadState = LoadState.Idle
+    pub access_source: u64 = 0u64
+    pub access_items: Vec<AccessItem>
     pub frontmost_app: str
-    pub last_pasteboard: str
+    pub target_pid: u64 = 0u64
+    pub clipboard_change: u64 = 0u64
+    pub system_dark: bool = true
     pub clip_filter: core.ClipFilter
+    pub clip_results: Vec<u64>
+    pub library_rows: Vec<u64> = []
+    pub excluded_app_draft: str
     pub file_filter: fileindex.FileFilter
     pub emoji_category: core.EmojiCategory
+    pub emoji_results: Vec<core.EmojiItem> = []
     // Popovers & dialogs
     pub open_menu: OpenMenu
     pub menu_query: str
+    pub menu_error: str
     pub menu_selection: u64
     pub confirm_dialog: Option<ConfirmDialog>
+    pub settings_dialog: Option<ConfirmDialog> = .None
+    pub notes_dialog: Option<ConfirmDialog> = .None
+    pub chat_dialog: Option<ConfirmDialog> = .None
+    pub settings_feedback: str = ""
+    pub settings_editor: bool = false
+    pub settings_query: str = ""
+    pub shortcut_warning: str = ""
+    pub note_save_status: str = ""
+    pub native_editors: bool = false
+    pub palette_editor_host: u64 = 0u64
+    pub notes_editor_host: u64 = 0u64
+    pub mounted_note_id: Option<u64> = .None
     // In-UI editor drafts
     pub snip_edit_id: Option<u64>
     pub snip_draft_name: str
@@ -316,8 +410,8 @@ pub struct BloodcastApp {
     pub ql_draft_name: str
     pub ql_draft_link: str
     pub ql_draft_alias: str
-    pub ql_prompt_id: Option<u64>
-    pub ql_prompt_arg: str
+    pub prompt: Option<ArgumentPrompt>
+    pub prompt_value: str
     pub cc_edit_id: Option<u64>
     pub cc_draft_name: str
     pub cc_draft_script: str
@@ -330,19 +424,42 @@ pub struct BloodcastApp {
     pub dict_result: str
     pub quick_ai_prompt: str
     pub quick_ai_response: str
+    pub quick_ai_busy: bool = false
+    pub quick_ai_failed: bool = false
+    pub quick_action: Option<core.AiQuickAction> = .None
+    pub quick_anthropic: bool = false
+    pub chat_running: Option<u64> = .None
+    pub chat_failure: Option<u64> = .None
+    pub chat_error: str = ""
+    pub chat_anthropic: bool = false
+    pub chat_scroll: bool = false
+    pub command_busy: bool = false
+    pub command_mode: core.CommandOutputMode = core.CommandOutputMode.FullOutput
+    pub cmd_filtered: str = ""
     pub ai_chat_input: str
-    pub ai_api_key: str
+    pub ai_key_in_env: bool = false
     pub cmd_output_title: str
     pub cmd_output_text: str
     pub cmd_output_ok: bool
     pub last_shell_script: str
+    pub last_shell_argument: str
     pub uninstall_app_name: str
     pub uninstall_paths: Vec<str>
+    pub uninstall_selected: Vec<u64> = []
     // Multi-window visibility & live host context
     pub palette_visible: bool
-    pub palette_was_focused: bool
+    // None until the first focus event, so initial offscreen callbacks cannot dismiss a new panel.
+    pub palette_focus: Option<bool> = .None
+    pub needs_target_capture: bool = false
+    pub bring_forward: Option<WinId> = .None
     pub show_settings_window: bool
     pub settings_tab: SettingsTab
+    pub settings_picker: PreferencePicker = PreferencePicker.None
+    pub settings_picker_owner: ui.Id = ui.Id.none()
+    pub scroll_settings_tab: bool = false
+    pub note_list: DocumentList = DocumentList {}
+    pub chat_list: DocumentList = DocumentList {}
+    pub chat_drafts: Map<u64, str>
     pub show_notes_window: bool
     pub active_note_id: Option<u64>
     pub show_ai_window: bool
@@ -351,7 +468,7 @@ pub struct BloodcastApp {
     pub background_warmed: bool
     pub hyper_key_trusted: bool
     pub hyper_key_active: bool
-    pub hyper_capslock_remapped: bool
+    pub hyper_input_trusted: bool
     pub mac_wake_fd: i32
     pub launch_at_login_status: u64
     pub ai_key_in_keychain: bool
@@ -360,8 +477,9 @@ pub struct BloodcastApp {
     pub live_date_iso: str
     pub live_time_hms: str
     pub live_uuid: str
+    pub catalog: Vec<core.AppEntry> = []
     pub ranked_cache: Vec<core.RankedEntry>
-    pub ranked_cache_valid: bool
+    pub compact_expanded: bool = false
     pub alias_draft_id: str
     pub alias_draft_text: str
     pub app_hk_draft_target: str
@@ -379,9 +497,6 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
     let settings = core.Settings.defaults()
 
     let clipboard = core.ClipboardStore.new(settings.clipboard_history_limit)
-    let _ = clipboard.record("https://github.com/thetylerreiff/Bloodcast", "Safari", 1000u64)
-    let _ = clipboard.record("#60A5FA", "Design Tokens", 1001u64)
-    let _ = clipboard.record("blood check && blood lint && blood test", "Terminal", 1002u64)
 
     let snippets = core.SnippetsStore.new()
     let _ = snippets.add("Today ISO Date", ";date", "{date}")
@@ -401,15 +516,14 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
     let _ = notes.create("# Keyboard Shortcuts\n- Option+Space: Toggle Bloodcast\n- Up/Down: Navigate\n- Enter: Activate\n- Cmd+K: Actions Menu\n- Tab: Quick AI\n- Esc: Clear / Go Back", 1001u64)
 
     let ai_chats = core.AiChatStore.new()
-    let cid = ai_chats.start_conversation("Welcome to Bloodcast AI", settings.ai_config.model, 1000u64)
-    ai_chats.append_message(cid, core.ChatRole.Assistant, "Ask me anything! Configure Ollama (local), OpenAI, Anthropic, or OpenRouter in Settings -> AI.", 1000u64)
 
-    BloodcastApp {
+    let state = BloodcastApp {
         palette: core.PaletteState.new()
         settings: move settings
         installed_apps: []
         apple_shortcuts: []
         usage: Map.new()
+        chat_drafts: Map.new()
         clipboard: move clipboard
         calc_history: core.CalcHistoryStore.new()
         emoji: core.EmojiStore.new()
@@ -422,15 +536,17 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         layouts: core.WindowLayoutStore.seeded()
         rooms: core.RoomStore.seeded()
         files: fileindex.FileIndex.new()
-        open_windows: []
-        menu_items: []
-        frontmost_app: "Finder"
-        last_pasteboard: ""
+        file_results: []
+        access_items: []
+        frontmost_app: ""
         clip_filter: core.ClipFilter.All
+        clip_results: []
+        excluded_app_draft: ""
         file_filter: fileindex.FileFilter.All
         emoji_category: core.EmojiCategory.All
         open_menu: OpenMenu.None
         menu_query: ""
+        menu_error: ""
         menu_selection: 0u64
         confirm_dialog: .None
         snip_edit_id: .None
@@ -441,8 +557,8 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         ql_draft_name: ""
         ql_draft_link: ""
         ql_draft_alias: ""
-        ql_prompt_id: .None
-        ql_prompt_arg: ""
+        prompt: .None
+        prompt_value: ""
         cc_edit_id: .None
         cc_draft_name: ""
         cc_draft_script: ""
@@ -455,15 +571,14 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         quick_ai_prompt: ""
         quick_ai_response: ""
         ai_chat_input: ""
-        ai_api_key: ""
         cmd_output_title: ""
         cmd_output_text: ""
         cmd_output_ok: true
         last_shell_script: ""
+        last_shell_argument: ""
         uninstall_app_name: ""
         uninstall_paths: []
         palette_visible: true
-        palette_was_focused: false
         show_settings_window: false
         settings_tab: SettingsTab.General
         show_notes_window: false
@@ -474,7 +589,7 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         background_warmed: false
         hyper_key_trusted: false
         hyper_key_active: false
-        hyper_capslock_remapped: false
+        hyper_input_trusted: false
         mac_wake_fd: -1i32
         launch_at_login_status: 0u64
         ai_key_in_keychain: false
@@ -484,11 +599,10 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         live_time_hms: "12:00:00"
         live_uuid: core.format_uuid_v4(0x5241_4e44_4f4d_3031u64, 0x424c_4f4f_4443_4153u64)
         ranked_cache: []
-        ranked_cache_valid: false
         alias_draft_id: ""
         alias_draft_text: ""
         app_hk_draft_target: ""
-        app_hk_draft_key: "Hyper+"
+        app_hk_draft_key: ""
         layout_draft_name: ""
         layout_draft_app1: "Terminal"
         layout_draft_app2: "Safari"
@@ -496,13 +610,30 @@ pub fn BloodcastApp.seeded(home_dir: str, config_dir: str) -> BloodcastApp {
         config_dir: config_dir.clone()
         pending_actions: []
     }
+    rebuild_catalog(mut state)
+    refresh_launcher_cache(mut state)
+    state
 }
 
-/// Build the unified launcher catalog from all live feature slices.
-pub fn all_launcher_entries(s: BloodcastApp) -> Vec<core.AppEntry> {
-    let out = core.builtin_commands()
+priv fn command_enabled(settings: core.Settings, cmd: core.CommandID) -> bool {
+    match cmd {
+        core.CommandID.QuickAI | core.CommandID.AiChat | core.CommandID.FixGrammar |
+        core.CommandID.Rewrite | core.CommandID.Summarize | core.CommandID.Translate => settings.ai_config.enabled
+        core.CommandID.SearchFiles => settings.file_search_enabled
+        core.CommandID.CalculatorHistory => settings.calculator_enabled
+        _ => true
+    }
+}
+
+/// Rebuild when launchable items change. Keystrokes only rank a borrowed slice.
+priv fn rebuild_catalog(mut s: BloodcastApp) {
+    let out: Vec<core.AppEntry> = []
+    for entry in move core.builtin_commands() {
+        if entry.command is .Some(cmd) && !command_enabled(s.settings, cmd) { continue }
+        out.push(move entry)
+    }
     for a in s.installed_apps {
-        out.push(clone_app_entry(a))
+        out.push(a.clone())
     }
     let sys = core.system_action_entries()
     out.append_move(move sys)
@@ -516,34 +647,15 @@ pub fn all_launcher_entries(s: BloodcastApp) -> Vec<core.AppEntry> {
         let wr = core.window_room_entries(s.rooms)
         out.append_move(move wr)
     }
+    let snippets = core.snippet_entries(s.snippets)
+    out.append_move(move snippets)
     let qls = core.quicklink_entries(s.quicklinks)
     out.append_move(move qls)
     let ccs = core.custom_command_entries(s.custom_commands)
     out.append_move(move ccs)
     let scs = core.apple_shortcut_entries(s.apple_shortcuts.view_of())
     out.append_move(move scs)
-    out
-}
-
-priv fn clone_app_entry(e: core.AppEntry) -> core.AppEntry {
-    let kws: Vec<str> = []
-    for k in e.keywords {
-        kws.push(k.clone())
-    }
-    core.AppEntry {
-        id: e.id.clone()
-        name: e.name.clone()
-        subtitle: e.subtitle.clone()
-        target: e.target.clone()
-        badge: e.badge.clone()
-        tint: e.tint
-        kind: e.kind
-        command: e.command
-        system_action: e.system_action
-        window_command: e.window_command
-        item_id: e.item_id
-        keywords: move kws
-    }
+    s.catalog = move out
 }
 
 /// Evaluate the inline calculator card for the current launcher query.
@@ -562,179 +674,214 @@ pub fn active_color(s: BloodcastApp) -> Option<core.ColorPreview> {
     core.parse_color_query(s.palette.query)
 }
 
-/// Recompute and store `s.ranked_cache` so draw/scroll/footer paths avoid per-frame catalog cloning.
+/// In compact mode, reveal the list before acting on an invisible row.
+pub fn palette_collapsed(s: BloodcastApp) -> bool {
+    s.settings.compact_mode && !s.compact_expanded && s.palette.mode == core.PaletteMode.Launcher
+        && s.palette.query.is_empty() && s.open_menu == OpenMenu.None && s.confirm_dialog.is_none() && s.prompt.is_none()
+}
+
+/// One ordered list drives drawing, keyboard navigation, clicks, and actions.
+priv fn inline_row(kind: core.EntryKind, move name: str, move target: str, score: i64) -> core.RankedEntry {
+    let file = kind == core.EntryKind.File || kind == core.EntryKind.Folder
+    core.RankedEntry {
+        entry: core.AppEntry {
+            id: "inline:${core.entry_kind_label(kind)}:${target}"
+            name: move name
+            subtitle: if file { std.path.parent(target) ?? "" } else { "" }
+            target: move target
+            badge: ""
+            tint: core.IconTint.Gray
+            kind
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .None
+            keywords: []
+        }
+        score
+        favorite_slot: .None
+        section: if file { "Files" } else { "" }
+        alias_chip: ""
+    }
+}
+
 pub fn refresh_launcher_cache(mut s: BloodcastApp) {
-    let entries = all_launcher_entries(s)
-    s.ranked_cache = core.rank_entries_full(
-        entries.view_of(),
-        s.palette.query,
-        s.settings.favorites.view_of(),
-        s.settings.hidden_ids.view_of(),
-        s.settings.aliases,
-        s.usage,
-        s.home_dir,
-        core.RankOptions {
-            show_suggestions: s.settings.show_suggestions
-            ai_enabled: s.settings.ai_config.enabled
-            file_search_enabled: s.settings.file_search_enabled
-        },
-    )
-    s.ranked_cache_valid = true
-}
-
-/// Compute ranked launcher entries for the current query (uses cached results when warm).
-pub fn launcher_rows(s: BloodcastApp) -> Vec<core.RankedEntry> {
-    if s.ranked_cache_valid {
-        let out: Vec<core.RankedEntry> = []
-        for r in s.ranked_cache {
-            out.push(core.RankedEntry {
-                entry: clone_app_entry(r.entry)
-                score: r.score
-                favorite_slot: r.favorite_slot
-                section: r.section.clone()
-                alias_chip: r.alias_chip.clone()
-            })
-        }
-        return out
+    let extras: Vec<core.RankedEntry> = []
+    if active_calc(s) is .Some(res) && !calc.result_is_error(res) {
+        extras.push(inline_row(core.EntryKind.Calculation, calc.result_display(res), calc.result_copy_text(res), 130_000))
+    } else if active_color(s) is .Some(color) {
+        extras.push(inline_row(core.EntryKind.Color, color.hex_upper.clone(), color.hex_upper, 130_000))
     }
-    let entries = all_launcher_entries(s)
-    core.rank_entries_full(
-        entries.view_of(),
-        s.palette.query,
-        s.settings.favorites.view_of(),
-        s.settings.hidden_ids.view_of(),
-        s.settings.aliases,
-        s.usage,
-        s.home_dir,
-        core.RankOptions {
-            show_suggestions: s.settings.show_suggestions
-            ai_enabled: s.settings.ai_config.enabled
-            file_search_enabled: s.settings.file_search_enabled
-        },
-    )
-}
-
-/// Fast borrowed count of ranked launcher rows without cloning.
-pub fn launcher_ranked_len(s: BloodcastApp) -> u64 {
-    if s.ranked_cache_valid { s.ranked_cache.len() } else { launcher_rows(s).len() }
-}
-
-/// Compute inline file hits shown in root launcher results.
-pub fn launcher_file_hits(s: BloodcastApp) -> Vec<fileindex.FileSearchResult> {
     if s.settings.file_search_enabled && fileindex.answers_launcher(s.palette.query) {
-        s.files.search(s.palette.query, fileindex.FileFilter.All, fileindex.LAUNCHER_LIMIT)
-    } else {
-        []
-    }
-}
-
-/// Filter open windows by current query.
-pub fn filtered_windows(s: BloodcastApp) -> Vec<core.OpenWindowInfo> {
-    let q = s.palette.query.trim()
-    let out: Vec<core.OpenWindowInfo> = []
-    for w in s.open_windows {
-        if q.is_empty()
-            || core.fuzzy_match(q, w.app_name).is_some()
-            || core.fuzzy_match(q, w.window_title).is_some()
-        {
-            out.push(core.OpenWindowInfo {
-                app_name: w.app_name.clone()
-                window_title: w.window_title.clone()
-                window_index: w.window_index
-            })
+        let q = core.ascii_fold(s.palette.query.trim())
+        let hits = s.files.search_from(s.palette.query, fileindex.FileFilter.All, fileindex.LAUNCHER_LIMIT, s.home_dir)
+        for hit in move hits {
+            // Local filenames like README.md can also parse as hostnames.
+            let exact = core.ascii_fold(hit.name) == q
+            let score = (if exact { 121_000 } else { 58_000 }) + hit.score
+            let kind = if hit.is_dir { core.EntryKind.Folder } else { core.EntryKind.File }
+            extras.push(inline_row(kind, hit.name, hit.path, score))
         }
     }
-    out
+    s.ranked_cache = core.rank_with_results(
+        s.catalog.view_of(), s.palette.query, s.settings.favorites.view_of(),
+        s.settings.hidden_ids.view_of(), s.settings.aliases, s.usage, s.home_dir,
+        core.RankOptions {
+            show_suggestions: s.settings.show_suggestions
+            ai_enabled: s.settings.ai_config.enabled
+            file_search_enabled: s.settings.file_search_enabled
+        },
+        move extras,
+    )
+    s.palette.selection = s.palette.clamped_selection(s.ranked_cache.len())
 }
 
-/// Filter frontmost app menu items by current query.
-pub fn filtered_menu_items(s: BloodcastApp) -> Vec<str> {
-    let q = s.palette.query.trim()
-    let out: Vec<str> = []
-    for item in s.menu_items {
-        if q.is_empty() || core.fuzzy_match(q, item).is_some() {
-            out.push(item.clone())
+pub fn launcher_rows(s: BloodcastApp) -> [core.RankedEntry] {
+    s.ranked_cache.view_of()
+}
+
+priv fn selected_entry(s: BloodcastApp) -> Option<view core.AppEntry> {
+    let .Some(row) = s.ranked_cache.get_view(s.palette.clamped_selection(s.ranked_cache.len())) else { return .None }
+    .Some(row.entry)
+}
+
+pub fn selected_clip_id(s: BloodcastApp) -> Option<u64> {
+    if s.palette.mode != core.PaletteMode.Clipboard || s.clip_results.is_empty() { return .None }
+    let index = s.clip_results[s.palette.clamped_selection(s.clip_results.len())]
+    let .Some(item) = s.clipboard.items.get_view(index) else { return .None }
+    .Some(item.id)
+}
+
+pub fn refresh_clip_results(mut s: BloodcastApp, preserve: Option<u64>) {
+    s.clip_results = s.clipboard.search_indices(s.palette.query, s.clip_filter)
+    s.palette.selection = s.palette.clamped_selection(s.clip_results.len())
+    if preserve is .Some(id) {
+        for i in 0u64..s.clip_results.len() {
+            if s.clipboard.items[s.clip_results[i]].id == id { s.palette.selection = i; break }
         }
     }
-    out
+    s.needs_scroll_sync = true
+}
+
+pub fn refresh_file_results(mut s: BloodcastApp) {
+    s.file_results = s.files.search_from(s.palette.query, s.file_filter, fileindex.RESULT_LIMIT, s.home_dir)
+    s.palette.selection = s.palette.clamped_selection(s.file_results.len())
+}
+
+priv fn selected_path(s: BloodcastApp, allow_app: bool) -> Option<str> {
+    if s.palette.mode == core.PaletteMode.FileSearch {
+        let items = s.file_results.view_of()
+        if items.is_empty() { return .None }
+        return .Some(items[s.palette.clamped_selection(items.len())].path.clone())
+    }
+    if s.palette.mode == core.PaletteMode.Launcher && selected_entry(s) is .Some(e) {
+        if e.kind == core.EntryKind.File || e.kind == core.EntryKind.Folder || (allow_app && e.kind == core.EntryKind.Application) {
+            return .Some(e.target.clone())
+        }
+    }
+    .None
+}
+
+/// Cache positions, never bodies, for the active library. Search once per edit or data change.
+/// These indices are valid until the store or the query changes.
+priv fn refresh_library_rows(mut s: BloodcastApp) {
+    s.library_rows = match s.palette.mode {
+        core.PaletteMode.Snippets => s.snippets.search_indices(s.palette.query, s.settings.aliases)
+        core.PaletteMode.Quicklinks => s.quicklinks.search_indices(s.palette.query, s.settings.aliases)
+        core.PaletteMode.CustomCommands => s.custom_commands.search_indices(s.palette.query, s.settings.aliases)
+        core.PaletteMode.Notes => s.notes.search_indices(s.palette.query)
+        core.PaletteMode.CalculatorHistory => s.calc_history.search_indices(s.palette.query)
+        _ => return
+    }
+    s.palette.selection = s.palette.clamped_selection(s.library_rows.len())
+    s.needs_scroll_sync = true
+}
+
+priv fn library_selection(s: BloodcastApp, mode: core.PaletteMode) -> Option<u64> {
+    if s.palette.mode != mode || s.library_rows.is_empty() { return .None }
+    .Some(s.library_rows[s.palette.clamped_selection(s.library_rows.len())])
 }
 
 /// Count selectable rows for the active screen mode.
 pub fn current_row_count(s: BloodcastApp) -> u64 {
     match s.palette.mode {
-        core.PaletteMode.Launcher => launcher_ranked_len(s) + launcher_file_hits(s).len()
-        core.PaletteMode.Clipboard => s.clipboard.search(s.palette.query, s.clip_filter).len()
-        core.PaletteMode.CalculatorHistory => s.calc_history.search(s.palette.query).len()
-        core.PaletteMode.Emoji => s.emoji.search(s.palette.query, s.emoji_category).len()
-        core.PaletteMode.FileSearch => s.files.search(s.palette.query, s.file_filter, 50u64).len()
-        core.PaletteMode.Snippets => s.snippets.search(s.palette.query).len()
-        core.PaletteMode.Quicklinks => s.quicklinks.search(s.palette.query).len()
-        core.PaletteMode.Notes => s.notes.search(s.palette.query).len()
+        core.PaletteMode.Launcher => s.ranked_cache.len()
+        core.PaletteMode.Clipboard => s.clip_results.len()
+        core.PaletteMode.CalculatorHistory | core.PaletteMode.Snippets | core.PaletteMode.Quicklinks
+        | core.PaletteMode.Notes | core.PaletteMode.CustomCommands => s.library_rows.len()
+        core.PaletteMode.Emoji => s.emoji_results.view_of().len()
+        core.PaletteMode.FileSearch => s.file_results.view_of().len()
         core.PaletteMode.Schedule => s.calendar.search(s.palette.query).len()
-        core.PaletteMode.CustomCommands => s.custom_commands.search(s.palette.query).len()
-        core.PaletteMode.WindowSwitcher => filtered_windows(s).len()
-        core.PaletteMode.MenuSearch => filtered_menu_items(s).len()
+        core.PaletteMode.WindowSwitcher | core.PaletteMode.MenuSearch => matching_access(s).len()
         _ => 0u64
     }
 }
 
-/// Primary action label displayed in the floating footer capsule.
+priv fn paste_label(s: BloodcastApp) -> str {
+    if s.target_pid == 0u64 || s.frontmost_app.is_empty() { return "Paste to Active App" }
+    "Paste to ${s.frontmost_app}"
+}
+
+/// Primary action label displayed in the launcher footer.
 pub fn primary_action_label(s: BloodcastApp) -> str {
+    if s.prompt is .Some(p) {
+        if p.arguments.len() + 1u64 < p.names.len() { return "Next" }
+        return match p.kind {
+            core.EntryKind.Snippet => if p.paste { paste_label(s) } else { "Copy to Clipboard" }
+            core.EntryKind.CustomCommand => "Run Command"
+            _ => "Open Quicklink"
+        }
+    }
     match s.palette.mode {
         core.PaletteMode.Launcher => {
-            let ranked_len = launcher_ranked_len(s)
-            if ranked_len == 0u64 {
-                if active_calc(s).is_some() {
-                    return "Copy Answer"
-                }
-                if active_color(s).is_some() {
-                    return "Copy Hex"
-                }
-            }
-            let hits = launcher_file_hits(s)
-            let total = ranked_len + hits.len()
-            if total == 0u64 {
-                return "Open"
-            }
-            let sel = s.palette.clamped_selection(total)
-            if sel < ranked_len {
-                let kind = if s.ranked_cache_valid { s.ranked_cache[sel].entry.kind } else { launcher_rows(s)[sel].entry.kind }
-                match kind {
-                    core.EntryKind.Application => "Open Application"
-                    core.EntryKind.SystemSetting => "Open Setting"
-                    core.EntryKind.SystemAction => "Run Action"
-                    core.EntryKind.WindowCommand => "Move Window"
-                    core.EntryKind.WindowLayout => "Apply Layout"
-                    core.EntryKind.WindowRoom => "Enter Room"
-                    core.EntryKind.Quicklink => "Open Quicklink"
-                    core.EntryKind.CustomCommand => "Run Script"
-                    core.EntryKind.AppleShortcut => "Run Shortcut"
-                    core.EntryKind.Fallback => "Run Fallback"
-                    _ => "Open Command"
-                }
-            } else {
-                "Open File"
+            let .Some(entry) = selected_entry(s) else { return "" }
+            match entry.kind {
+                core.EntryKind.Calculation => "Copy Answer"
+                core.EntryKind.Color => "Copy Hex"
+                core.EntryKind.File => "Open File"
+                core.EntryKind.Folder => "Open Folder"
+                core.EntryKind.Application => "Open Application"
+                core.EntryKind.SystemSetting => "Open Setting"
+                core.EntryKind.SystemAction => "Run Action"
+                core.EntryKind.WindowCommand => "Move Window"
+                core.EntryKind.WindowLayout => "Apply Layout"
+                core.EntryKind.WindowRoom => "Enter Room"
+                core.EntryKind.Quicklink => "Open Quicklink"
+                core.EntryKind.Snippet => if s.settings.auto_paste { paste_label(s) } else { "Copy to Clipboard" }
+                core.EntryKind.CustomCommand => "Run Script"
+                core.EntryKind.AppleShortcut => "Run Shortcut"
+                core.EntryKind.Fallback => entry.name.clone()
+                _ => if entry.command == .Some(core.CommandID.OpenInBrowser) { "Open in Browser" } else { "Open Command" }
             }
         }
-        core.PaletteMode.Clipboard => "Copy to Clipboard"
-        core.PaletteMode.CalculatorHistory => "Copy Result"
-        core.PaletteMode.Emoji => "Copy Emoji"
-        core.PaletteMode.FileSearch => "Open File"
-        core.PaletteMode.Snippets => "Copy Expanded"
+        core.PaletteMode.Clipboard | core.PaletteMode.CalculatorHistory | core.PaletteMode.Emoji
+        | core.PaletteMode.Snippets => if s.settings.auto_paste { paste_label(s) } else { "Copy to Clipboard" }
+        core.PaletteMode.FileSearch => {
+            let n = s.file_results.len()
+            if n > 0u64 && s.file_results[s.palette.clamped_selection(n)].is_dir { "Open Folder" } else { "Open File" }
+        }
         core.PaletteMode.SnippetEditor => "Save Snippet"
         core.PaletteMode.Quicklinks => "Open Quicklink"
         core.PaletteMode.QuicklinkEditor => "Save Quicklink"
-        core.PaletteMode.Notes => "Open / Copy Note"
+        core.PaletteMode.Notes => "Open Note"
         core.PaletteMode.NoteEditor => "Save Note"
-        core.PaletteMode.Schedule => "Join / Open"
-        core.PaletteMode.Dictionary => "Look Up Word"
+        core.PaletteMode.Schedule => {
+            let items = s.calendar.search(s.palette.query)
+            if !items.is_empty() && !s.calendar.events[items[s.palette.clamped_selection(items.len())]].meeting_url.is_empty() { "Join Meeting" } else { "Open Calendar" }
+        }
+        core.PaletteMode.Dictionary => match s.dict_state {
+            LoadState.Ready => "Copy Definition"
+            LoadState.Unavailable => "Open in Dictionary"
+            LoadState.Failed => "Try Again"
+            _ => "Look Up Word"
+        }
         core.PaletteMode.CustomCommands => "Run Command"
         core.PaletteMode.CustomCommandEditor => "Save Command"
-        core.PaletteMode.QuickAI => "Ask AI"
+        core.PaletteMode.QuickAI => if s.palette.query.trim().is_empty() && !s.quick_ai_response.is_empty() { "Copy Answer" } else { "Ask AI" }
         core.PaletteMode.WindowSwitcher => "Focus Window"
         core.PaletteMode.MenuSearch => "Trigger Menu"
         core.PaletteMode.Uninstall => "Move to Trash"
-        core.PaletteMode.CommandOutput => "Rerun"
+        core.PaletteMode.CommandOutput => if s.palette.query.is_empty() { "Copy Output" } else { "Copy Matches" }
         core.PaletteMode.Settings => "Configure"
         core.PaletteMode.About => "Done"
     }
@@ -743,120 +890,198 @@ pub fn primary_action_label(s: BloodcastApp) -> str {
 /// Build the contextual ⌘K Actions menu or ≡ App menu rows (filtered by `menu_query`).
 pub fn active_menu_items(s: BloodcastApp) -> Vec<MenuRowItem> {
     let raw: Vec<MenuRowItem> = match s.open_menu {
-        OpenMenu.None => []
+        OpenMenu.None | OpenMenu.SetAlias | OpenMenu.SetHotkey => []
         OpenMenu.AppMenu => [
-            MenuRowItem { title: "Bloodcast Settings", shortcut: "⌘,", destructive: false, kind: MenuActionKind.OpenSettingsWindow }
-            MenuRowItem { title: "Open Notes Window", shortcut: "", destructive: false, kind: MenuActionKind.OpenNotesWindow }
-            MenuRowItem { title: "Open AI Chat Window", shortcut: "", destructive: false, kind: MenuActionKind.OpenAiChatWindow }
-            MenuRowItem { title: "Toggle Dark / Light Theme", shortcut: "", destructive: false, kind: MenuActionKind.ToggleAppearanceMode }
-            MenuRowItem { title: "Export Backup", shortcut: "", destructive: false, kind: MenuActionKind.ExportBackup }
-            MenuRowItem { title: "Import Backup", shortcut: "", destructive: false, kind: MenuActionKind.ImportBackup }
-            MenuRowItem { title: "About Bloodcast", shortcut: "", destructive: false, kind: MenuActionKind.OpenAbout }
-            MenuRowItem { title: "Quit Bloodcast", shortcut: "⌘Q", destructive: true, kind: MenuActionKind.QuitApp }
+            MenuRowItem { title: "Bloodcast Settings", destructive: false, kind: MenuActionKind.OpenSettingsWindow }
+            MenuRowItem { title: "Open Notes Window", destructive: false, kind: MenuActionKind.OpenNotesWindow }
+            MenuRowItem { title: "Open AI Chat Window", destructive: false, kind: MenuActionKind.OpenAiChatWindow }
+            MenuRowItem { title: "Toggle Dark / Light Theme", destructive: false, kind: MenuActionKind.ToggleAppearanceMode }
+            MenuRowItem { title: "Export Backup", destructive: false, kind: MenuActionKind.ExportBackup }
+            MenuRowItem { title: "Import Backup", destructive: false, kind: MenuActionKind.ImportBackup }
+            MenuRowItem { title: "About Bloodcast", destructive: false, kind: MenuActionKind.OpenAbout }
+            MenuRowItem { title: "Quit Bloodcast", destructive: true, kind: MenuActionKind.QuitApp }
         ]
         OpenMenu.Actions => build_contextual_actions(s)
     }
 
     let q = s.menu_query.trim()
-    if q.is_empty() {
+    if q.is_empty() && (s.open_menu != OpenMenu.AppMenu || s.settings.ai_config.enabled) {
         return raw
     }
     let filtered: Vec<MenuRowItem> = []
-    for item in raw {
-        if core.fuzzy_match(q, item.title).is_some() {
-            filtered.push(item.clone())
+    for item in move raw {
+        if !s.settings.ai_config.enabled && item.kind == MenuActionKind.OpenAiChatWindow { continue }
+        if q.is_empty() || core.fuzzy_match(q, item.title).is_some() {
+            filtered.push(move item)
         }
     }
     filtered
 }
 
-priv fn build_contextual_actions(s: BloodcastApp) -> Vec<MenuRowItem> {
+priv fn transfer_actions(s: BloodcastApp) -> Vec<MenuRowItem> {
+    [
+        MenuRowItem { title: primary_action_label(s), destructive: false, kind: MenuActionKind.PrimaryActivate }
+        MenuRowItem {
+            title: if s.settings.auto_paste { "Copy to Clipboard" } else { paste_label(s) }
+            destructive: false
+            kind: if s.settings.auto_paste { MenuActionKind.CopySelection } else { MenuActionKind.PasteSelection }
+        }
+    ]
+}
+
+pub fn primary_available(s: BloodcastApp) -> bool {
+    if s.prompt.is_some() { return !s.prompt_value.trim().is_empty() }
+    if editor_mode(s.palette.mode) { return true }
+    match s.palette.mode {
+        core.PaletteMode.QuickAI => !s.quick_ai_busy && (!s.palette.query.trim().is_empty() || (!s.quick_ai_failed && !s.quick_ai_response.is_empty()))
+        core.PaletteMode.Dictionary => s.dict_state != LoadState.Loading && !s.palette.query.trim().is_empty()
+        core.PaletteMode.CommandOutput => !s.command_busy && !visible_command_output(s).is_empty()
+        core.PaletteMode.Uninstall => !s.uninstall_paths.is_empty()
+        core.PaletteMode.About | core.PaletteMode.Settings => true
+        _ => current_row_count(s) > 0u64
+    }
+}
+
+priv fn app_bundle_path(path: str) -> bool {
+    path.len() >= 4u64 && path.byte(path.len() - 4u64) == '.'
+        && std.text.eq_ignore_ascii_case(path[path.len() - 4u64..path.len()], ".app")
+}
+
+priv fn can_uninstall(entry: core.AppEntry, home: str) -> bool {
+    entry.kind == core.EntryKind.Application && app_bundle_path(entry.target)
+        && (entry.target.starts_with("/Applications/") || entry.target.starts_with("${home}/Applications/"))
+}
+
+pub fn build_contextual_actions(s: BloodcastApp) -> Vec<MenuRowItem> {
+    if s.palette.mode == core.PaletteMode.Schedule || access_mode(s.palette.mode) != 0u64 {
+        let items: Vec<MenuRowItem> = []
+        if primary_available(s) {
+            items.push(MenuRowItem { title: primary_action_label(s), destructive: false, kind: MenuActionKind.PrimaryActivate })
+        }
+        items.push(MenuRowItem { title: "Refresh", destructive: false, kind: MenuActionKind.RefreshResults })
+        return items
+    }
+    if s.palette.mode == core.PaletteMode.CommandOutput {
+        if s.command_busy { return [MenuRowItem { title: "Stop Command", destructive: false, kind: MenuActionKind.StopJob }] }
+        let items: Vec<MenuRowItem> = []
+        if primary_available(s) {
+            items.push(MenuRowItem { title: primary_action_label(s), destructive: false, kind: MenuActionKind.PrimaryActivate })
+        }
+        if !s.last_shell_script.is_empty() {
+            items.push(MenuRowItem { title: "Rerun Command", destructive: false, kind: MenuActionKind.RerunCommand })
+        }
+        return items
+    }
+    if s.palette.mode == core.PaletteMode.QuickAI && s.quick_ai_busy {
+        return [MenuRowItem { title: "Stop Generating", destructive: false, kind: MenuActionKind.StopJob }]
+    }
+    if !primary_available(s) {
+        let settings = MenuRowItem { title: "Bloodcast Settings", destructive: false, kind: MenuActionKind.OpenSettingsWindow }
+        return match s.palette.mode {
+            core.PaletteMode.Snippets => [MenuRowItem { title: "Create Snippet", destructive: false, kind: MenuActionKind.NewSnippet }]
+            core.PaletteMode.Quicklinks => [MenuRowItem { title: "Create Quicklink", destructive: false, kind: MenuActionKind.NewQuicklink }]
+            core.PaletteMode.Notes => [MenuRowItem { title: "Create Note", destructive: false, kind: MenuActionKind.NewNote }]
+            core.PaletteMode.CustomCommands => [MenuRowItem { title: "Create Command", destructive: false, kind: MenuActionKind.NewCustomCommand }]
+            _ => [move settings]
+        }
+    }
+    if s.prompt.is_some() {
+        return [MenuRowItem { title: primary_action_label(s), destructive: false, kind: MenuActionKind.PrimaryActivate }]
+    }
     match s.palette.mode {
         core.PaletteMode.Launcher => {
-            let ranked = launcher_rows(s)
-            let hits = launcher_file_hits(s)
-            let total = ranked.len() + hits.len()
-            if total == 0u64 {
-                return [
-                    MenuRowItem { title: "Bloodcast Settings", shortcut: "⌘,", destructive: false, kind: MenuActionKind.OpenSettingsWindow }
-                ]
+            let .Some(e) = selected_entry(s) else {
+                return [MenuRowItem { title: "Bloodcast Settings", destructive: false, kind: MenuActionKind.OpenSettingsWindow }]
             }
-            let sel = s.palette.clamped_selection(total)
-            if sel < ranked.len() {
-                let row = ranked[sel]
-                let is_fav = s.settings.favorites.contains(row.entry.id)
-                let items: Vec<MenuRowItem> = [
-                    MenuRowItem { title: primary_action_label(s), shortcut: "↵", destructive: false, kind: MenuActionKind.PrimaryActivate }
-                ]
-                if row.entry.kind == core.EntryKind.Application {
-                    items.push(MenuRowItem { title: "Reveal in Finder", shortcut: "⌘R", destructive: false, kind: MenuActionKind.RevealInFinder })
-                    items.push(MenuRowItem { title: "Copy Path", shortcut: "⌘C", destructive: false, kind: MenuActionKind.CopyPathOrTarget })
-                }
-                if row.entry.kind != core.EntryKind.Fallback {
-                    items.push(MenuRowItem {
-                        title: if is_fav { "Remove from Favorites" } else { "Add to Favorites" }
-                        shortcut: "⇧⌘F"
-                        destructive: false
-                        kind: MenuActionKind.ToggleFavorite
-                    })
-                    items.push(MenuRowItem { title: "Hide from Search", shortcut: "⇧⌘H", destructive: false, kind: MenuActionKind.HideFromSearch })
-                }
-                if row.entry.kind == core.EntryKind.Application {
-                    items.push(MenuRowItem { title: "Uninstall Application...", shortcut: "", destructive: true, kind: MenuActionKind.OpenUninstall })
-                }
-                items
-            } else {
-                [
-                    MenuRowItem { title: "Open File", shortcut: "↵", destructive: false, kind: MenuActionKind.PrimaryActivate }
-                    MenuRowItem { title: "Reveal in Finder", shortcut: "⌘R", destructive: false, kind: MenuActionKind.RevealInFinder }
-                    MenuRowItem { title: "Copy Path", shortcut: "⌘C", destructive: false, kind: MenuActionKind.CopyPathOrTarget }
-                    MenuRowItem { title: "Move to Trash", shortcut: "⌃X", destructive: true, kind: MenuActionKind.MoveFileToTrash }
-                ]
+            let items: Vec<MenuRowItem> = if e.kind == core.EntryKind.Snippet { transfer_actions(s) } else {
+                [MenuRowItem { title: primary_action_label(s), destructive: false, kind: MenuActionKind.PrimaryActivate }]
             }
+            if e.kind == core.EntryKind.Snippet {
+                items.push(MenuRowItem { title: "Edit Snippet", destructive: false, kind: MenuActionKind.EditSnippet })
+            } else if e.kind == core.EntryKind.Quicklink {
+                items.push(MenuRowItem { title: "Edit Quicklink", destructive: false, kind: MenuActionKind.EditQuicklink })
+            } else if e.kind == core.EntryKind.CustomCommand {
+                items.push(MenuRowItem { title: "Edit Command", destructive: false, kind: MenuActionKind.EditCustomCommand })
+            }
+            if e.kind == core.EntryKind.Application || e.kind == core.EntryKind.File || e.kind == core.EntryKind.Folder {
+                items.push(MenuRowItem { title: "Reveal in Finder", destructive: false, kind: MenuActionKind.RevealInFinder })
+                items.push(MenuRowItem { title: "Copy Path", destructive: false, kind: MenuActionKind.CopyPathOrTarget })
+            }
+            if e.kind == core.EntryKind.File || e.kind == core.EntryKind.Folder {
+                items.push(preview_action(s))
+                items.push(MenuRowItem { title: "Move to Trash", destructive: true, kind: MenuActionKind.MoveFileToTrash })
+                return items
+            }
+            if e.kind == core.EntryKind.Fallback || e.kind == core.EntryKind.Calculation || e.kind == core.EntryKind.Color
+                || e.command == .Some(core.CommandID.OpenInBrowser) {
+                return items
+            }
+            items.push(MenuRowItem {
+                title: if s.settings.favorites.contains(e.id) { "Remove from Favorites" } else { "Add to Favorites" }
+                destructive: false
+                kind: MenuActionKind.ToggleFavorite
+            })
+            items.push(MenuRowItem { title: "Set Alias", destructive: false, kind: MenuActionKind.SetAlias })
+            items.push(MenuRowItem { title: "Set Hotkey", destructive: false, kind: MenuActionKind.SetHotkey })
+            if s.usage.lookup(e.id).is_some() {
+                items.push(MenuRowItem { title: "Reset Ranking", destructive: false, kind: MenuActionKind.ResetEntryRanking })
+            }
+            items.push(MenuRowItem { title: "Hide from Search", destructive: false, kind: MenuActionKind.HideFromSearch })
+            if can_uninstall(e, s.home_dir) {
+                items.push(MenuRowItem { title: "Uninstall Application…", destructive: true, kind: MenuActionKind.OpenUninstall })
+            }
+            items
         }
-        core.PaletteMode.Clipboard => [
-            MenuRowItem { title: "Copy to Clipboard", shortcut: "↵", destructive: false, kind: MenuActionKind.CopyClip }
-            MenuRowItem { title: "Pin / Unpin Entry", shortcut: "⇧⌘P", destructive: false, kind: MenuActionKind.ToggleClipPin }
-            MenuRowItem { title: "Delete Entry", shortcut: "⌃X", destructive: true, kind: MenuActionKind.DeleteClip }
-            MenuRowItem { title: "Clear All Unpinned", shortcut: "", destructive: true, kind: MenuActionKind.ClearUnpinnedClips }
-        ]
-        core.PaletteMode.Snippets => [
-            MenuRowItem { title: "Copy Expanded Snippet", shortcut: "↵", destructive: false, kind: MenuActionKind.PrimaryActivate }
-            MenuRowItem { title: "Create New Snippet", shortcut: "⌘N", destructive: false, kind: MenuActionKind.NewSnippet }
-            MenuRowItem { title: "Edit Selected Snippet", shortcut: "⌘E", destructive: false, kind: MenuActionKind.EditSnippet }
-            MenuRowItem { title: "Delete Snippet", shortcut: "⌃X", destructive: true, kind: MenuActionKind.DeleteSnippet }
-        ]
+        core.PaletteMode.Clipboard => {
+            let items = transfer_actions(s)
+            let clip = s.clipboard.items[s.clip_results[s.palette.clamped_selection(s.clip_results.len())]]
+            items.push(MenuRowItem { title: if clip.pinned { "Unpin Entry" } else { "Pin Entry" }, destructive: false, kind: MenuActionKind.ToggleClipPin })
+            items.push(MenuRowItem { title: "Delete Entry", destructive: true, kind: MenuActionKind.DeleteClip })
+            items.push(MenuRowItem { title: "Clear Unpinned Entries…", destructive: true, kind: MenuActionKind.ClearUnpinnedClips })
+            items
+        }
+        core.PaletteMode.CalculatorHistory => transfer_actions(s)
+        core.PaletteMode.Snippets => {
+            let items = transfer_actions(s)
+            items.push(MenuRowItem { title: "Create Snippet", destructive: false, kind: MenuActionKind.NewSnippet })
+            items.push(MenuRowItem { title: "Edit Snippet", destructive: false, kind: MenuActionKind.EditSnippet })
+            items.push(MenuRowItem { title: "Delete Snippet", destructive: true, kind: MenuActionKind.DeleteSnippet })
+            items
+        }
         core.PaletteMode.Quicklinks => [
-            MenuRowItem { title: "Open Quicklink", shortcut: "↵", destructive: false, kind: MenuActionKind.PrimaryActivate }
-            MenuRowItem { title: "Create New Quicklink", shortcut: "⌘N", destructive: false, kind: MenuActionKind.NewQuicklink }
-            MenuRowItem { title: "Edit Selected Quicklink", shortcut: "⌘E", destructive: false, kind: MenuActionKind.EditQuicklink }
-            MenuRowItem { title: "Delete Quicklink", shortcut: "⌃X", destructive: true, kind: MenuActionKind.DeleteQuicklink }
+            MenuRowItem { title: "Open Quicklink", destructive: false, kind: MenuActionKind.PrimaryActivate }
+            MenuRowItem { title: "Create New Quicklink", destructive: false, kind: MenuActionKind.NewQuicklink }
+            MenuRowItem { title: "Edit Selected Quicklink", destructive: false, kind: MenuActionKind.EditQuicklink }
+            MenuRowItem { title: "Delete Quicklink", destructive: true, kind: MenuActionKind.DeleteQuicklink }
         ]
         core.PaletteMode.Notes => [
-            MenuRowItem { title: "Open in Floating Window", shortcut: "↵", destructive: false, kind: MenuActionKind.OpenNotesWindow }
-            MenuRowItem { title: "Create New Note", shortcut: "⌘N", destructive: false, kind: MenuActionKind.NewNote }
-            MenuRowItem { title: "Edit Note Inline", shortcut: "⌘E", destructive: false, kind: MenuActionKind.EditNote }
-            MenuRowItem { title: "Delete Note", shortcut: "⌃X", destructive: true, kind: MenuActionKind.DeleteNote }
+            MenuRowItem { title: "Open Note", destructive: false, kind: MenuActionKind.PrimaryActivate }
+            MenuRowItem { title: "Create New Note", destructive: false, kind: MenuActionKind.NewNote }
+            MenuRowItem { title: "Edit Note Inline", destructive: false, kind: MenuActionKind.EditNote }
+            MenuRowItem { title: "Delete Note", destructive: true, kind: MenuActionKind.DeleteNote }
         ]
         core.PaletteMode.CustomCommands => [
-            MenuRowItem { title: "Run Command", shortcut: "↵", destructive: false, kind: MenuActionKind.PrimaryActivate }
-            MenuRowItem { title: "Create Custom Command", shortcut: "⌘N", destructive: false, kind: MenuActionKind.NewCustomCommand }
-            MenuRowItem { title: "Edit Custom Command", shortcut: "⌘E", destructive: false, kind: MenuActionKind.EditCustomCommand }
-            MenuRowItem { title: "Delete Custom Command", shortcut: "⌃X", destructive: true, kind: MenuActionKind.DeleteCustomCommand }
+            MenuRowItem { title: "Run Command", destructive: false, kind: MenuActionKind.PrimaryActivate }
+            MenuRowItem { title: "Create Custom Command", destructive: false, kind: MenuActionKind.NewCustomCommand }
+            MenuRowItem { title: "Edit Custom Command", destructive: false, kind: MenuActionKind.EditCustomCommand }
+            MenuRowItem { title: "Delete Custom Command", destructive: true, kind: MenuActionKind.DeleteCustomCommand }
         ]
         core.PaletteMode.FileSearch => [
-            MenuRowItem { title: "Open File", shortcut: "↵", destructive: false, kind: MenuActionKind.PrimaryActivate }
-            MenuRowItem { title: "Reveal in Finder", shortcut: "⌘R", destructive: false, kind: MenuActionKind.RevealInFinder }
-            MenuRowItem { title: "Copy Path", shortcut: "⌘C", destructive: false, kind: MenuActionKind.CopyPathOrTarget }
-            MenuRowItem { title: "Move to Trash", shortcut: "⌃X", destructive: true, kind: MenuActionKind.MoveFileToTrash }
+            MenuRowItem { title: primary_action_label(s), destructive: false, kind: MenuActionKind.PrimaryActivate }
+            preview_action(s)
+            MenuRowItem { title: "Reveal in Finder", destructive: false, kind: MenuActionKind.RevealInFinder }
+            MenuRowItem { title: "Copy Path", destructive: false, kind: MenuActionKind.CopyPathOrTarget }
+            MenuRowItem { title: "Move to Trash", destructive: true, kind: MenuActionKind.MoveFileToTrash }
         ]
-        core.PaletteMode.Emoji => [
-            MenuRowItem { title: "Copy Emoji", shortcut: "↵", destructive: false, kind: MenuActionKind.CopyEmoji }
-            MenuRowItem { title: "Pin / Unpin Emoji", shortcut: "⇧⌘P", destructive: false, kind: MenuActionKind.ToggleEmojiPin }
-        ]
+        core.PaletteMode.Emoji => {
+            let items = transfer_actions(s)
+            let em = s.emoji_results[s.palette.clamped_selection(s.emoji_results.len())]
+            items.push(MenuRowItem { title: if s.emoji.pinned.contains(em.glyph) { "Unpin Emoji" } else { "Pin Emoji" }, destructive: false, kind: MenuActionKind.ToggleEmojiPin })
+            items
+        }
         _ => [
-            MenuRowItem { title: primary_action_label(s), shortcut: "↵", destructive: false, kind: MenuActionKind.PrimaryActivate }
-            MenuRowItem { title: "Bloodcast Settings", shortcut: "⌘,", destructive: false, kind: MenuActionKind.OpenSettingsWindow }
+            MenuRowItem { title: primary_action_label(s), destructive: false, kind: MenuActionKind.PrimaryActivate }
+            MenuRowItem { title: "Bloodcast Settings", destructive: false, kind: MenuActionKind.OpenSettingsWindow }
         ]
     }
 }
@@ -869,59 +1094,85 @@ priv fn bump_usage(mut s: BloodcastApp, id: str) {
 
 /// Hide the floating palette and pop back to clean root search after launching an external target.
 priv fn dismiss_palette(mut s: BloodcastApp) {
+    leave_lookup(mut s, s.palette.mode)
+    s.preview_path = ""
+    s.settings_editor = false
     s.open_menu = OpenMenu.None
     s.menu_query = ""
-    s.ql_prompt_id = .None
-    s.ql_prompt_arg = ""
+    s.prompt = .None
+    s.prompt_value = ""
     s.palette.return_to_launcher()
+    s.file_filter = fileindex.FileFilter.All
+    s.clip_filter = core.ClipFilter.All
+    s.emoji_category = core.EmojiCategory.All
+    s.compact_expanded = false
+    s.confirm_dialog = .None
     s.palette_visible = false
-    s.palette_was_focused = false
+    s.palette_focus = .None
     s.needs_scroll_sync = true
 }
 
+priv fn has_draft(s: BloodcastApp) -> bool {
+    editor_mode(s.palette.mode) || s.prompt.is_some() || editing_binding(s)
+}
+
+/// Changing apps is common while collecting a URL, shell command, or snippet.
+/// Keep the live draft in memory until an explicit save, cancel or close.
+priv fn suspend_palette(mut s: BloodcastApp) {
+    if !has_draft(s) { dismiss_palette(mut s); return }
+    if !editing_binding(s) {
+        s.open_menu = OpenMenu.None
+        s.menu_query = ""
+    }
+    s.palette_visible = false
+    s.palette_focus = .None
+}
+
+priv fn summon_palette(mut s: BloodcastApp) {
+    s.palette_visible = true
+    s.palette_focus = .None
+    s.needs_focus_search = true
+    s.needs_scroll_sync = true
+    if !s.watching_apps { request_apps(mut s) }
+}
+
+priv fn begin_settings_editor(mut s: BloodcastApp, tab: SettingsTab, id: Option<u64>) {
+    s.bring_forward = .Some(WinId.Palette)
+    if has_draft(s) {
+        summon_palette(mut s)
+        s.palette.status_message = "Finish or cancel this draft first"
+        return
+    }
+    dismiss_palette(mut s)
+    if tab == SettingsTab.Snippets {
+        open_snippet_editor(mut s, id)
+    } else {
+        open_quicklink_editor(mut s, id)
+    }
+    s.settings_editor = true
+    s.settings_feedback = ""
+    summon_palette(mut s)
+}
+
 priv fn trigger_command(mut s: BloodcastApp, cmd: core.CommandID, arg: str) -> bool {
+    if !command_enabled(s.settings, cmd) { return false }
     match cmd {
         core.CommandID.QuickAI => {
             s.palette.push(core.PaletteMode.QuickAI)
             s.needs_focus_search = true
-            if !arg.trim().is_empty() {
-                s.quick_ai_prompt = arg.clone()
-                s.quick_ai_response = "Thinking..."
-                s.pending_actions.push(OsAction.AskQuickAi { prompt: arg.clone() })
+            if !arg.trim().is_empty() { ask_quick(mut s, arg, .None) }
+            false
+        }
+        core.CommandID.AiChat => update_state_inner(mut s, Msg.OpenAiChatWin)
+        core.CommandID.FixGrammar | core.CommandID.Rewrite | core.CommandID.Translate | core.CommandID.Summarize => {
+            let action = match cmd {
+                core.CommandID.FixGrammar => core.AiQuickAction.FixGrammar
+                core.CommandID.Rewrite => core.AiQuickAction.Rewrite
+                core.CommandID.Translate => core.AiQuickAction.Translate
+                _ => core.AiQuickAction.Summarize
             }
-            false
-        }
-        core.CommandID.AiChat => {
-            s.show_ai_window = true
-            dismiss_palette(mut s)
-            false
-        }
-        core.CommandID.FixGrammar => {
             s.palette.push(core.PaletteMode.QuickAI)
-            s.quick_ai_prompt = "Fix Spelling & Grammar (Clipboard)"
-            s.quick_ai_response = "Processing clipboard..."
-            s.pending_actions.push(OsAction.RunAiQuickAction { action: core.AiQuickAction.FixGrammar })
-            false
-        }
-        core.CommandID.Rewrite => {
-            s.palette.push(core.PaletteMode.QuickAI)
-            s.quick_ai_prompt = "Rewrite Clearly (Clipboard)"
-            s.quick_ai_response = "Processing clipboard..."
-            s.pending_actions.push(OsAction.RunAiQuickAction { action: core.AiQuickAction.Rewrite })
-            false
-        }
-        core.CommandID.Translate => {
-            s.palette.push(core.PaletteMode.QuickAI)
-            s.quick_ai_prompt = "Translate to English (Clipboard)"
-            s.quick_ai_response = "Processing clipboard..."
-            s.pending_actions.push(OsAction.RunAiQuickAction { action: core.AiQuickAction.Translate })
-            false
-        }
-        core.CommandID.Summarize => {
-            s.palette.push(core.PaletteMode.QuickAI)
-            s.quick_ai_prompt = "Summarize (Clipboard)"
-            s.quick_ai_response = "Processing clipboard..."
-            s.pending_actions.push(OsAction.RunAiQuickAction { action: core.AiQuickAction.Summarize })
+            ask_quick(mut s, "", .Some(action))
             false
         }
         core.CommandID.CalculatorHistory => {
@@ -951,13 +1202,13 @@ priv fn trigger_command(mut s: BloodcastApp, cmd: core.CommandID, arg: str) -> b
         core.CommandID.SearchMenuItems => {
             s.palette.push(core.PaletteMode.MenuSearch)
             s.needs_focus_search = true
-            s.pending_actions.push(OsAction.RefreshMenuItems)
+            queue_access(mut s)
             false
         }
         core.CommandID.SwitchWindows => {
             s.palette.push(core.PaletteMode.WindowSwitcher)
             s.needs_focus_search = true
-            s.pending_actions.push(OsAction.RefreshOpenWindows)
+            queue_access(mut s)
             false
         }
         core.CommandID.OpenInBrowser => {
@@ -966,16 +1217,7 @@ priv fn trigger_command(mut s: BloodcastApp, cmd: core.CommandID, arg: str) -> b
             false
         }
         core.CommandID.RunShellCommand => {
-            s.cmd_output_title = "Shell: ${arg}"
-            s.cmd_output_text = "Running..."
-            s.last_shell_script = arg.clone()
-            s.palette.push(core.PaletteMode.CommandOutput)
-            s.pending_actions.push(OsAction.RunShellCommand {
-                title: "Shell: ${arg}"
-                script: arg.clone()
-                arg1: ""
-                mode: core.CommandOutputMode.FullOutput
-            })
+            queue_script(mut s, "Shell", arg, "", core.CommandOutputMode.FullOutput)
             false
         }
         core.CommandID.CreateCustomCommand => {
@@ -990,28 +1232,14 @@ priv fn trigger_command(mut s: BloodcastApp, cmd: core.CommandID, arg: str) -> b
         core.CommandID.DefineWord => {
             s.palette.push_with_query(core.PaletteMode.Dictionary, arg)
             s.needs_focus_search = true
-            if !arg.trim().is_empty() {
-                s.dict_word = arg.clone()
-                s.dict_result = "Looking up ${arg}..."
-                s.pending_actions.push(OsAction.LookupDictionary { word: arg.clone() })
-            }
+            clear_definition(mut s)
+            lookup_word(mut s)
             false
         }
-        core.CommandID.MySchedule => {
+        core.CommandID.MySchedule | core.CommandID.JoinNextMeeting => {
             s.palette.push(core.PaletteMode.Schedule)
             s.needs_focus_search = true
-            s.pending_actions.push(OsAction.RefreshCalendar)
-            false
-        }
-        core.CommandID.JoinNextMeeting => {
-            if s.calendar.next_meeting() is .Some(ev) && !ev.meeting_url.is_empty() {
-                s.pending_actions.push(OsAction.OpenTarget { target: ev.meeting_url.clone() })
-                dismiss_palette(mut s)
-            } else {
-                s.palette.push(core.PaletteMode.Schedule)
-                s.pending_actions.push(OsAction.RefreshCalendar)
-                s.palette.status_message = "Refreshing Calendar schedule..."
-            }
+            queue_calendar(mut s, cmd == core.CommandID.JoinNextMeeting)
             false
         }
         core.CommandID.OpenInCalendar => {
@@ -1019,11 +1247,7 @@ priv fn trigger_command(mut s: BloodcastApp, cmd: core.CommandID, arg: str) -> b
             dismiss_palette(mut s)
             false
         }
-        core.CommandID.ShowNotes => {
-            s.show_notes_window = true
-            dismiss_palette(mut s)
-            false
-        }
+        core.CommandID.ShowNotes => update_state_inner(mut s, Msg.OpenNotesWin)
         core.CommandID.CreateNote => {
             open_note_editor(mut s, .None)
             false
@@ -1056,14 +1280,10 @@ priv fn trigger_command(mut s: BloodcastApp, cmd: core.CommandID, arg: str) -> b
             false
         }
         core.CommandID.ImportBackup => {
-            s.pending_actions.push(OsAction.ImportBackup)
+            s.confirm_dialog = .Some(restore_dialog())
             false
         }
-        core.CommandID.OpenSettings => {
-            s.show_settings_window = true
-            dismiss_palette(mut s)
-            false
-        }
+        core.CommandID.OpenSettings => update_state_inner(mut s, Msg.OpenSettingsWin { tab: s.settings_tab })
         core.CommandID.About => {
             s.palette.push(core.PaletteMode.About)
             false
@@ -1077,12 +1297,12 @@ priv fn open_snippet_editor(mut s: BloodcastApp, edit_id: Option<u64>) {
     if edit_id is .Some(id) {
         if s.snippets.find_by_id(id) is .Some(sn) {
             s.snip_draft_name = sn.name
-            s.snip_draft_keyword = sn.keyword
+            s.snip_draft_keyword = s.settings.aliases.lookup("snippet:${id}") ?? sn.keyword
             s.snip_draft_text = sn.text
         }
     } else {
         s.snip_draft_name = ""
-        s.snip_draft_keyword = ";"
+        s.snip_draft_keyword = ""
         s.snip_draft_text = ""
     }
     s.palette.push(core.PaletteMode.SnippetEditor)
@@ -1094,11 +1314,11 @@ priv fn open_quicklink_editor(mut s: BloodcastApp, edit_id: Option<u64>) {
         if s.quicklinks.find_by_id(id) is .Some(ql) {
             s.ql_draft_name = ql.name
             s.ql_draft_link = ql.link
-            s.ql_draft_alias = ql.alias
+            s.ql_draft_alias = s.settings.aliases.lookup("quicklink:${id}") ?? ql.alias
         }
     } else {
         s.ql_draft_name = ""
-        s.ql_draft_link = "https://"
+        s.ql_draft_link = ""
         s.ql_draft_alias = ""
     }
     s.palette.push(core.PaletteMode.QuicklinkEditor)
@@ -1115,7 +1335,7 @@ priv fn open_custom_cmd_editor(mut s: BloodcastApp, edit_id: Option<u64>) {
         }
     } else {
         s.cc_draft_name = ""
-        s.cc_draft_script = "echo 'Hello from Bloodcast'"
+        s.cc_draft_script = ""
         s.cc_draft_arg = ""
         s.cc_draft_mode = core.CommandOutputMode.FullOutput
     }
@@ -1129,7 +1349,7 @@ priv fn open_note_editor(mut s: BloodcastApp, edit_id: Option<u64>) {
             s.note_draft_body = n.body
         }
     } else {
-        s.note_draft_body = "# New Note\n"
+        s.note_draft_body = ""
     }
     s.palette.push(core.PaletteMode.NoteEditor)
 }
@@ -1147,7 +1367,40 @@ priv fn run_or_confirm_system_action(mut s: BloodcastApp, id: core.SystemActionI
         }
     }
     s.pending_actions.push(OsAction.RunSystemAction { id: id })
-    dismiss_palette(mut s)
+    suspend_palette(mut s)
+}
+
+/// Imported catalogs may predate collision checks. Never send text to an ambiguous destination.
+priv fn inline_quicklink_value(s: BloodcastApp, entry: core.AppEntry) -> Option<str> {
+    if entry.kind != core.EntryKind.Quicklink { return .None }
+    let alias = core.entry_alias(entry, s.settings.aliases)
+    let .Some(value) = core.inline_argument(s.palette.query.trim(), alias) else { return .None }
+    for other in s.catalog {
+        if other.kind == core.EntryKind.Quicklink && other.id != entry.id
+            && !s.settings.hidden_ids.contains(other.id)
+            && std.text.eq_ignore_ascii_case(core.entry_alias(other, s.settings.aliases), alias) {
+            return .None
+        }
+    }
+    .Some(move value)
+}
+
+/// Global shortcuts that do not take over the editor can run while a draft is suspended.
+priv fn independent_shortcut(entry: core.AppEntry) -> bool {
+    match entry.kind {
+        core.EntryKind.Application | core.EntryKind.SystemSetting | core.EntryKind.File | core.EntryKind.Folder
+        | core.EntryKind.WindowLayout | core.EntryKind.WindowRoom | core.EntryKind.WindowCommand
+        | core.EntryKind.AppleShortcut => true
+        core.EntryKind.SystemAction => {
+            if entry.system_action is .Some(id) && core.find_system_action(id) is .Some(def) {
+                return def.confirmation == core.ActionConfirmation.None
+            }
+            false
+        }
+        core.EntryKind.Command => entry.command == .Some(core.CommandID.OpenSettings)
+            || entry.command == .Some(core.CommandID.ShowNotes) || entry.command == .Some(core.CommandID.AiChat)
+        _ => false
+    }
 }
 
 priv fn activate_launcher_entry(mut s: BloodcastApp, entry: core.AppEntry) -> bool {
@@ -1168,292 +1421,181 @@ priv fn activate_launcher_entry(mut s: BloodcastApp, entry: core.AppEntry) -> bo
     }
     if entry.window_command is .Some(wid) {
         s.pending_actions.push(OsAction.RunWindowCommand { cmd: wid })
-        dismiss_palette(mut s)
+        suspend_palette(mut s)
         return false
     }
     if entry.kind == core.EntryKind.WindowLayout {
         if entry.item_id is .Some(lid) {
             if s.layouts.find_by_id(lid) is .Some(layout) {
                 s.pending_actions.push(OsAction.ApplyWindowLayout { layout: move layout })
-                dismiss_palette(mut s)
+                suspend_palette(mut s)
                 return false
             }
         }
     }
     if entry.kind == core.EntryKind.WindowRoom {
         if entry.item_id is .Some(rid) {
-            if s.rooms.enter(rid) is .Some(room) {
+            if s.rooms.find_by_id(rid) is .Some(room) {
                 s.pending_actions.push(OsAction.EnterWindowRoom { room: move room })
-                s.pending_actions.push(OsAction.SaveRooms)
-                dismiss_palette(mut s)
+                suspend_palette(mut s)
                 return false
             }
         }
     }
-    if entry.kind == core.EntryKind.Quicklink {
-        if entry.item_id is .Some(qid) {
-            if s.quicklinks.find_by_id(qid) is .Some(ql) {
-                if ql.has_placeholder() {
-                    s.ql_prompt_id = .Some(qid)
-                    s.ql_prompt_arg = ""
-                    s.palette.push(core.PaletteMode.Quicklinks)
-                    s.palette.status_message = "Type query argument for ${ql.name}"
-                    return false
-                }
-                open_resolved_quicklink(mut s, ql, "")
-                return false
-            }
+    if entry.kind == core.EntryKind.Quicklink || entry.kind == core.EntryKind.Snippet || entry.kind == core.EntryKind.CustomCommand {
+        if entry.item_id is .Some(id) {
+            let inline = inline_quicklink_value(s, entry)
+            let paste = s.settings.auto_paste
+            start_item(mut s, entry.kind, id, paste, move inline)
         }
-    }
-    if entry.kind == core.EntryKind.CustomCommand {
-        if entry.item_id is .Some(cid) {
-            if s.custom_commands.find_by_id(cid) is .Some(cc) {
-                run_custom_command(mut s, cc, "")
-                return false
-            }
-        }
+        return false
     }
     if entry.kind == core.EntryKind.AppleShortcut {
+        if s.running_shortcut {
+            s.palette.status_message = "A shortcut is already running"
+            return false
+        }
+        s.running_shortcut = true
         s.pending_actions.push(OsAction.RunAppleShortcut { name: entry.target.clone() })
-        dismiss_palette(mut s)
+        suspend_palette(mut s)
         return false
     }
     s.pending_actions.push(OsAction.OpenTarget { target: entry.target.clone() })
-    dismiss_palette(mut s)
+    suspend_palette(mut s)
     false
 }
 
-priv fn open_resolved_quicklink(mut s: BloodcastApp, ql: core.Quicklink, arg: str) {
-    if core.resolve_quicklink(ql, arg, s.home_dir) is .Some(dest) {
-        let target = match dest {
-            core.QuicklinkDestination.Web { url } => url
-            core.QuicklinkDestination.Network { url } => url
-            core.QuicklinkDestination.Deeplink { url } => url
-            core.QuicklinkDestination.Path { path } => path
-        }
-        s.pending_actions.push(OsAction.OpenTarget { target: move target })
-        dismiss_palette(mut s)
-    }
+priv fn run_custom_command(mut s: BloodcastApp, cc: core.CustomCommand, arg: str) {
+    queue_script(mut s, cc.name, cc.script, arg, cc.mode)
 }
 
-priv fn run_custom_command(mut s: BloodcastApp, cc: core.CustomCommand, arg: str) {
-    s.last_shell_script = cc.script.clone()
-    if cc.mode == core.CommandOutputMode.FullOutput {
-        s.cmd_output_title = cc.name.clone()
-        s.cmd_output_text = "Running ${cc.name}..."
-        s.palette.push(core.PaletteMode.CommandOutput)
-    } else {
-        s.palette.status_message = "Running ${cc.name}..."
+priv fn transfer_selection(mut s: BloodcastApp, paste: bool) {
+    let text = match s.palette.mode {
+        core.PaletteMode.Clipboard => {
+            let n = s.clip_results.len()
+            if n == 0u64 { return }
+            s.clipboard.items[s.clip_results[s.palette.clamped_selection(n)]].content.clone()
+        }
+        core.PaletteMode.CalculatorHistory => {
+            let .Some(index) = library_selection(s, core.PaletteMode.CalculatorHistory) else { return }
+            s.calc_history.items[index].result.clone()
+        }
+        core.PaletteMode.Emoji => {
+            let items = s.emoji_results.view_of()
+            if items.is_empty() { return }
+            let chosen = items[s.palette.clamped_selection(items.len())]
+            let glyph = core.apply_skin_tone(chosen, s.emoji.skin_tone)
+            s.emoji.record_use(chosen.glyph)
+            s.pending_actions.push(OsAction.SaveEmoji)
+            glyph
+        }
+        core.PaletteMode.Snippets => {
+            let .Some(index) = library_selection(s, core.PaletteMode.Snippets) else { return }
+            let snip = s.snippets.snippets[index]
+            start_item(mut s, core.EntryKind.Snippet, snip.id, paste, .None)
+            return
+        }
+        core.PaletteMode.Launcher => {
+            if selected_entry(s) is .Some(entry) && entry.kind == core.EntryKind.Snippet && entry.item_id is .Some(id) {
+                start_item(mut s, core.EntryKind.Snippet, id, paste, .None)
+            }
+            return
+        }
+        _ => return
     }
-    s.pending_actions.push(OsAction.RunShellCommand {
-        title: cc.name.clone()
-        script: cc.script.clone()
-        arg1: arg.clone()
-        mode: cc.mode
-    })
+    if paste {
+        s.pending_actions.push(OsAction.CopyAndPaste { text: move text })
+    } else {
+        s.pending_actions.push(OsAction.CopyToPasteboard { text: move text })
+    }
+    dismiss_palette(mut s)
 }
 
 priv fn activate_selected(mut s: BloodcastApp) -> bool {
+    if s.prompt.is_some() { submit_argument(mut s); return false }
     match s.palette.mode {
         core.PaletteMode.Launcher => {
-            let ranked = launcher_rows(s)
-            if active_calc(s) is .Some(res) && !calc.result_is_error(res) && s.palette.selection == 0u64 {
-                let is_pure_calc = ranked.is_empty() || ranked[0u64].entry.kind == core.EntryKind.Fallback
-                if is_pure_calc {
-                    copy_active_calc(mut s, res)
-                    return false
-                }
-            }
-            if active_color(s) is .Some(cp) && s.palette.selection == 0u64 {
-                let is_pure_col = ranked.is_empty() || ranked[0u64].entry.kind == core.EntryKind.Fallback
-                if is_pure_col {
-                    s.pending_actions.push(OsAction.CopyToPasteboard { text: cp.hex_upper.clone() })
-                    s.palette.status_message = "Copied ${cp.hex_upper}"
-                    return false
-                }
-            }
-            let hits = launcher_file_hits(s)
-            let total = ranked.len() + hits.len()
-            if total == 0u64 {
+            if palette_collapsed(s) {
+                s.compact_expanded = true
                 return false
             }
-            let sel = s.palette.clamped_selection(total)
-            if sel < ranked.len() {
-                activate_launcher_entry(mut s, ranked[sel].entry)
-            } else {
-                let f = hits[sel - ranked.len()]
-                s.pending_actions.push(OsAction.OpenTarget { target: f.path.clone() })
-                dismiss_palette(mut s)
-                false
+            let .Some(entry) = selected_entry(s) else { return false }
+            match entry.kind {
+                core.EntryKind.Calculation => update_state_inner(mut s, Msg.CopyCalc)
+                core.EntryKind.Color => {
+                    let text = entry.target.clone()
+                    update_state_inner(mut s, Msg.CopyColorFormat { text: move text })
+                }
+                core.EntryKind.File | core.EntryKind.Folder => {
+                    s.pending_actions.push(OsAction.OpenTarget { target: entry.target.clone() })
+                    dismiss_palette(mut s)
+                    false
+                }
+                _ => {
+                    let chosen = entry.to_owned()
+                    activate_launcher_entry(mut s, chosen)
+                }
             }
         }
-        core.PaletteMode.Clipboard => {
-            let items = s.clipboard.search(s.palette.query, s.clip_filter)
-            if items.is_empty() { return false }
-            let chosen = items[s.palette.clamped_selection(items.len())]
-            if s.settings.auto_paste {
-                s.pending_actions.push(OsAction.CopyAndPaste { text: chosen.content.clone() })
-            } else {
-                s.pending_actions.push(OsAction.CopyToPasteboard { text: chosen.content.clone() })
-            }
-            dismiss_palette(mut s)
-            false
-        }
-        core.PaletteMode.CalculatorHistory => {
-            let items = s.calc_history.search(s.palette.query)
-            if items.is_empty() { return false }
-            let chosen = items[s.palette.clamped_selection(items.len())]
-            if s.settings.auto_paste {
-                s.pending_actions.push(OsAction.CopyAndPaste { text: chosen.result.clone() })
-            } else {
-                s.pending_actions.push(OsAction.CopyToPasteboard { text: chosen.result.clone() })
-            }
-            dismiss_palette(mut s)
-            false
-        }
-        core.PaletteMode.Emoji => {
-            let items = s.emoji.search(s.palette.query, s.emoji_category)
-            if items.is_empty() { return false }
-            let chosen = items[s.palette.clamped_selection(items.len())]
-            let out_glyph = core.apply_skin_tone(chosen, s.emoji.skin_tone)
-            s.emoji.record_use(chosen.glyph)
-            if s.settings.auto_paste {
-                s.pending_actions.push(OsAction.CopyAndPaste { text: out_glyph.clone() })
-            } else {
-                s.pending_actions.push(OsAction.CopyToPasteboard { text: out_glyph.clone() })
-            }
-            s.pending_actions.push(OsAction.SaveEmoji)
-            dismiss_palette(mut s)
+        core.PaletteMode.Clipboard | core.PaletteMode.CalculatorHistory | core.PaletteMode.Emoji
+        | core.PaletteMode.Snippets => {
+            let paste = s.settings.auto_paste
+            transfer_selection(mut s, paste)
             false
         }
         core.PaletteMode.FileSearch => {
-            let items = s.files.search(s.palette.query, s.file_filter, 50u64)
+            let items = s.file_results.view_of()
             if items.is_empty() { return false }
             let f = items[s.palette.clamped_selection(items.len())]
             s.pending_actions.push(OsAction.OpenTarget { target: f.path.clone() })
             dismiss_palette(mut s)
             false
         }
-        core.PaletteMode.Snippets => {
-            let items = s.snippets.search(s.palette.query)
-            if items.is_empty() { return false }
-            let snip = items[s.palette.clamped_selection(items.len())]
-            s.pending_actions.push(OsAction.ExpandAndPasteSnippet {
-                template: snip.text.clone()
-                paste: s.settings.auto_paste
-            })
-            dismiss_palette(mut s)
-            false
-        }
         core.PaletteMode.Quicklinks => {
-            if s.ql_prompt_id is .Some(pid) {
-                if s.quicklinks.find_by_id(pid) is .Some(ql) {
-                    let arg = s.ql_prompt_arg.clone()
-                    open_resolved_quicklink(mut s, ql, arg)
-                }
-                s.ql_prompt_id = .None
-                s.ql_prompt_arg = ""
-                return false
-            }
-            let items = s.quicklinks.search(s.palette.query)
-            if items.is_empty() { return false }
-            let ql = items[s.palette.clamped_selection(items.len())]
-            if ql.has_placeholder() {
-                s.ql_prompt_id = .Some(ql.id)
-                s.ql_prompt_arg = ""
-                s.palette.status_message = "Enter query for ${ql.name}"
-                return false
-            }
-            open_resolved_quicklink(mut s, ql, "")
+            let .Some(index) = library_selection(s, core.PaletteMode.Quicklinks) else { return false }
+            let id = s.quicklinks.items[index].id
+            start_item(mut s, core.EntryKind.Quicklink, id, false, .None)
             false
         }
         core.PaletteMode.Notes => {
-            let items = s.notes.search(s.palette.query)
-            if items.is_empty() { return false }
-            let n = items[s.palette.clamped_selection(items.len())]
+            let .Some(index) = library_selection(s, core.PaletteMode.Notes) else { return false }
+            let n = s.notes.notes[index]
             s.active_note_id = .Some(n.id)
-            s.show_notes_window = true
-            s.palette.status_message = "Opened note: ${core.derive_note_title(n.body)}"
-            false
+            update_state_inner(mut s, Msg.OpenNotesWin)
         }
         core.PaletteMode.Schedule => {
             let items = s.calendar.search(s.palette.query)
             if items.is_empty() { return false }
-            let ev = items[s.palette.clamped_selection(items.len())]
-            if !ev.meeting_url.is_empty() {
-                s.pending_actions.push(OsAction.OpenTarget { target: ev.meeting_url.clone() })
-                s.palette.status_message = "Joining ${ev.title}"
-            } else {
-                s.pending_actions.push(OsAction.OpenTarget { target: "/System/Applications/Calendar.app" })
-                s.palette.status_message = "Opening Calendar"
-            }
+            let ev = s.calendar.events[items[s.palette.clamped_selection(items.len())]]
+            let target = if ev.meeting_url.is_empty() { "/System/Applications/Calendar.app" } else { ev.meeting_url.clone() }
+            s.pending_actions.push(OsAction.OpenTarget { target: move target })
+            dismiss_palette(mut s)
             false
         }
-        core.PaletteMode.Dictionary => {
-            let w = s.palette.query.trim()
-            if !w.is_empty() {
-                s.dict_word = w.clone()
-                s.dict_result = "Looking up ${w}..."
-                s.pending_actions.push(OsAction.LookupDictionary { word: move w })
-            }
-            false
-        }
+        core.PaletteMode.Dictionary => { lookup_word(mut s); false }
         core.PaletteMode.CustomCommands => {
-            let items = s.custom_commands.search(s.palette.query)
-            if items.is_empty() { return false }
-            let cc = items[s.palette.clamped_selection(items.len())]
-            run_custom_command(mut s, cc, "")
+            let .Some(index) = library_selection(s, core.PaletteMode.CustomCommands) else { return false }
+            let cc = s.custom_commands.commands[index]
+            start_item(mut s, core.EntryKind.CustomCommand, cc.id, false, .None)
             false
         }
         core.PaletteMode.QuickAI => {
+            if s.quick_ai_busy { return false }
             let q = s.palette.query.trim()
-            if !q.is_empty() {
-                s.quick_ai_prompt = q.clone()
-                s.quick_ai_response = "Thinking..."
-                s.palette.set_query("")
-                s.pending_actions.push(OsAction.AskQuickAi { prompt: move q })
-            }
+            if q.is_empty() { return update_state_inner(mut s, Msg.CopyQuickAi) }
+            s.palette.set_query("")
+            ask_quick(mut s, q, .None)
             false
         }
-        core.PaletteMode.WindowSwitcher => {
-            let items = filtered_windows(s)
-            if items.is_empty() { return false }
-            let w = items[s.palette.clamped_selection(items.len())]
-            s.pending_actions.push(OsAction.FocusWindow {
-                app_name: w.app_name.clone()
-                window_index: w.window_index
-            })
-            dismiss_palette(mut s)
-            false
-        }
-        core.PaletteMode.MenuSearch => {
-            let items = filtered_menu_items(s)
-            if items.is_empty() { return false }
-            let mp = items[s.palette.clamped_selection(items.len())]
-            s.pending_actions.push(OsAction.ClickMenuItem {
-                app_name: s.frontmost_app.clone()
-                menu_path: mp.clone()
-            })
-            dismiss_palette(mut s)
-            false
-        }
-        core.PaletteMode.CommandOutput => {
-            if !s.last_shell_script.is_empty() {
-                s.cmd_output_text = "Rerunning..."
-                s.pending_actions.push(OsAction.RunShellCommand {
-                    title: s.cmd_output_title.clone()
-                    script: s.last_shell_script.clone()
-                    arg1: ""
-                    mode: core.CommandOutputMode.FullOutput
-                })
-            }
-            false
-        }
+        core.PaletteMode.WindowSwitcher | core.PaletteMode.MenuSearch => { activate_access(mut s); false }
+        core.PaletteMode.CommandOutput => update_state_inner(mut s, Msg.CopyCommandOutput)
         core.PaletteMode.SnippetEditor => { save_snippet_draft(mut s); false }
         core.PaletteMode.QuicklinkEditor => { save_quicklink_draft(mut s); false }
         core.PaletteMode.CustomCommandEditor => { save_custom_cmd_draft(mut s); false }
         core.PaletteMode.NoteEditor => { save_note_draft(mut s); false }
-        _ => false
+        core.PaletteMode.Uninstall => update_state_inner(mut s, Msg.TriggerUninstallTrash)
+        core.PaletteMode.About => update_state_inner(mut s, Msg.GoBack)
+        core.PaletteMode.Settings => update_state_inner(mut s, Msg.OpenSettingsWin { tab: SettingsTab.General })
     }
 }
 
@@ -1466,11 +1608,28 @@ priv fn copy_active_calc(mut s: BloodcastApp, res: calc.Answer) {
         source_badge: res.source_badge.clone()
         target_badge: res.target_badge.clone()
     })
-    let _ = s.clipboard.record(copy, "Calculator", 0u64)
+    if s.settings.capture_from("Calculator") {
+        let _ = s.clipboard.record(copy, "Calculator", 0u64)
+        s.pending_actions.push(OsAction.SaveClipboard)
+    }
     s.pending_actions.push(OsAction.CopyToPasteboard { text: move copy })
-    s.pending_actions.push(OsAction.SaveClipboard)
     s.pending_actions.push(OsAction.SaveCalcHistory)
     s.palette.status_message = "Copied ${disp}"
+}
+
+/// The item now stores the effective alias. An older Settings override would mask the edit.
+priv fn clear_edited_alias(mut s: BloodcastApp, id: str) {
+    if s.settings.aliases.lookup(id).is_some() {
+        s.settings.remove_alias(id)
+        s.pending_actions.push(OsAction.SaveSettings)
+    }
+}
+
+/// Items append to their library. Reveal the new row instead of leaving the old one selected.
+priv fn reveal_added_item(mut s: BloodcastApp, mode: core.PaletteMode, count: u64) {
+    if s.palette.mode != mode || count == 0u64 { return }
+    s.palette.set_query("")
+    s.palette.selection = count - 1u64
 }
 
 priv fn save_snippet_draft(mut s: BloodcastApp) {
@@ -1480,15 +1639,26 @@ priv fn save_snippet_draft(mut s: BloodcastApp) {
         s.palette.status_message = "Snippet name and template are required"
         return
     }
+    let keyword = s.snip_draft_keyword.trim()
+    let entry_id = match s.snip_edit_id {
+        .Some(id) => "snippet:${id}"
+        .None => ""
+    }
+    if alias_error(s, entry_id, keyword) is .Some(error) {
+        s.palette.status_message = move error
+        return
+    }
+    let _ = s.palette.pop()
     if s.snip_edit_id is .Some(id) {
-        let _ = s.snippets.update(id, name, s.snip_draft_keyword.trim(), text)
+        let _ = s.snippets.update(id, name, keyword, text)
+        clear_edited_alias(mut s, entry_id)
         s.palette.status_message = "Updated snippet: ${name}"
     } else {
-        let _ = s.snippets.add(name, s.snip_draft_keyword.trim(), text)
+        let _ = s.snippets.add(name, keyword, text)
+        reveal_added_item(mut s, core.PaletteMode.Snippets, s.snippets.snippets.len())
         s.palette.status_message = "Created snippet: ${name}"
     }
     s.pending_actions.push(OsAction.SaveSnippets)
-    let _ = s.palette.pop()
     s.needs_focus_search = true
 }
 
@@ -1499,15 +1669,30 @@ priv fn save_quicklink_draft(mut s: BloodcastApp) {
         s.palette.status_message = "Quicklink name and destination are required"
         return
     }
+    if !core.valid_quicklink_template(link, s.home_dir) {
+        s.palette.status_message = "Enter a URL, app link, or folder path"
+        return
+    }
+    let alias = s.ql_draft_alias.trim()
+    let entry_id = match s.ql_edit_id {
+        .Some(id) => "quicklink:${id}"
+        .None => ""
+    }
+    if alias_error(s, entry_id, alias) is .Some(error) {
+        s.palette.status_message = move error
+        return
+    }
+    let _ = s.palette.pop()
     if s.ql_edit_id is .Some(id) {
-        let _ = s.quicklinks.update(id, name, link, s.ql_draft_alias.trim())
+        let _ = s.quicklinks.update(id, name, link, alias)
+        clear_edited_alias(mut s, entry_id)
         s.palette.status_message = "Updated quicklink: ${name}"
     } else {
-        let _ = s.quicklinks.add(name, link, s.ql_draft_alias.trim())
+        let _ = s.quicklinks.add(name, link, alias)
+        reveal_added_item(mut s, core.PaletteMode.Quicklinks, s.quicklinks.items.len())
         s.palette.status_message = "Created quicklink: ${name}"
     }
     s.pending_actions.push(OsAction.SaveQuicklinks)
-    let _ = s.palette.pop()
     s.needs_focus_search = true
 }
 
@@ -1518,15 +1703,16 @@ priv fn save_custom_cmd_draft(mut s: BloodcastApp) {
         s.palette.status_message = "Command name and script are required"
         return
     }
+    let _ = s.palette.pop()
     if s.cc_edit_id is .Some(id) {
         let _ = s.custom_commands.update(id, name, script, s.cc_draft_mode, s.cc_draft_arg.trim())
         s.palette.status_message = "Updated command: ${name}"
     } else {
         let _ = s.custom_commands.add(name, script, s.cc_draft_mode, s.cc_draft_arg.trim())
+        reveal_added_item(mut s, core.PaletteMode.CustomCommands, s.custom_commands.commands.len())
         s.palette.status_message = "Created command: ${name}"
     }
     s.pending_actions.push(OsAction.SaveCustomCommands)
-    let _ = s.palette.pop()
     s.needs_focus_search = true
 }
 
@@ -1536,16 +1722,17 @@ priv fn save_note_draft(mut s: BloodcastApp) {
         s.palette.status_message = "Note body cannot be empty"
         return
     }
+    let _ = s.palette.pop()
     if s.note_edit_id is .Some(id) {
         let _ = s.notes.update(id, body, 0u64)
         s.palette.status_message = "Saved note"
     } else {
         let nid = s.notes.create(body, 0u64)
+        reveal_added_item(mut s, core.PaletteMode.Notes, s.notes.notes.len())
         s.active_note_id = .Some(nid)
         s.palette.status_message = "Created note"
     }
     s.pending_actions.push(OsAction.SaveNotes)
-    let _ = s.palette.pop()
     s.needs_focus_search = true
 }
 
@@ -1556,51 +1743,30 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
 
     match kind {
         MenuActionKind.PrimaryActivate => activate_selected(mut s)
+        MenuActionKind.RerunCommand => update_state_inner(mut s, Msg.RerunLastCommand)
+        MenuActionKind.RefreshResults => update_state_inner(mut s, Msg.RefreshResults)
+        MenuActionKind.StopJob => {
+            let job = if s.palette.mode == core.PaletteMode.CommandOutput { JobKind.Script } else { JobKind.Quick }
+            update_state_inner(mut s, Msg.StopJob { kind: job })
+        }
+        MenuActionKind.QuickLook => { toggle_preview(mut s); false }
         MenuActionKind.RevealInFinder => {
-            if s.palette.mode == core.PaletteMode.Launcher {
-                let ranked = launcher_rows(s)
-                let hits = launcher_file_hits(s)
-                let total = ranked.len() + hits.len()
-                if total > 0u64 {
-                    let sel = s.palette.clamped_selection(total)
-                    let p = if sel < ranked.len() { ranked[sel].entry.target.clone() } else { hits[sel - ranked.len()].path.clone() }
-                    s.pending_actions.push(OsAction.RevealInFinder { path: move p })
-                }
-            } else if s.palette.mode == core.PaletteMode.FileSearch {
-                let items = s.files.search(s.palette.query, s.file_filter, 50u64)
-                if !items.is_empty() {
-                    let f = items[s.palette.clamped_selection(items.len())]
-                    s.pending_actions.push(OsAction.RevealInFinder { path: f.path.clone() })
-                }
+            if selected_path(s, true) is .Some(path) {
+                s.pending_actions.push(OsAction.RevealInFinder { path: move path })
+                dismiss_palette(mut s)
             }
             false
         }
         MenuActionKind.CopyPathOrTarget => {
-            if s.palette.mode == core.PaletteMode.Launcher {
-                let ranked = launcher_rows(s)
-                let hits = launcher_file_hits(s)
-                let total = ranked.len() + hits.len()
-                if total > 0u64 {
-                    let sel = s.palette.clamped_selection(total)
-                    let p = if sel < ranked.len() { ranked[sel].entry.target.clone() } else { hits[sel - ranked.len()].path.clone() }
-                    s.pending_actions.push(OsAction.CopyToPasteboard { text: p.clone() })
-                    s.palette.status_message = "Copied ${p}"
-                }
-            } else if s.palette.mode == core.PaletteMode.FileSearch {
-                let items = s.files.search(s.palette.query, s.file_filter, 50u64)
-                if !items.is_empty() {
-                    let f = items[s.palette.clamped_selection(items.len())]
-                    s.pending_actions.push(OsAction.CopyToPasteboard { text: f.path.clone() })
-                    s.palette.status_message = "Copied path"
-                }
+            if selected_path(s, true) is .Some(path) {
+                s.pending_actions.push(OsAction.CopyToPasteboard { text: move path })
+                s.palette.status_message = "Copied path"
             }
             false
         }
         MenuActionKind.ToggleFavorite => {
-            let ranked = launcher_rows(s)
-            if !ranked.is_empty() {
-                let sel = s.palette.clamped_selection(ranked.len())
-                let e = ranked[sel].entry
+            if selected_entry(s) is .Some(entry) {
+                let e = entry.to_owned()
                 let added = s.settings.toggle_favorite(e.id)
                 s.pending_actions.push(OsAction.SaveSettings)
                 s.palette.status_message = if added { "Pinned ${e.name} to Favorites" } else { "Removed ${e.name} from Favorites" }
@@ -1608,10 +1774,8 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
             false
         }
         MenuActionKind.HideFromSearch => {
-            let ranked = launcher_rows(s)
-            if !ranked.is_empty() {
-                let sel = s.palette.clamped_selection(ranked.len())
-                let e = ranked[sel].entry
+            if selected_entry(s) is .Some(entry) {
+                let e = entry.to_owned()
                 let _ = s.settings.toggle_hidden(e.id)
                 s.pending_actions.push(OsAction.SaveSettings)
                 s.palette.status_message = "Hidden ${e.name} (restore in Settings)"
@@ -1619,10 +1783,10 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
             false
         }
         MenuActionKind.OpenUninstall => {
-            let ranked = launcher_rows(s)
-            if !ranked.is_empty() {
-                let sel = s.palette.clamped_selection(ranked.len())
-                let e = ranked[sel].entry
+            if selected_entry(s) is .Some(entry) {
+                let e = entry.to_owned()
+                if !can_uninstall(e, s.home_dir) { return false }
+                s.uninstall_selected = []
                 s.uninstall_app_name = e.name.clone()
                 s.uninstall_paths = [e.target.clone()]
                 s.palette.push(core.PaletteMode.Uninstall)
@@ -1630,46 +1794,60 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
             }
             false
         }
-        MenuActionKind.CopyClip => { let _ = activate_selected(mut s); false }
+        MenuActionKind.CopySelection => { transfer_selection(mut s, false); false }
+        MenuActionKind.PasteSelection => { transfer_selection(mut s, true); false }
+        MenuActionKind.SetAlias | MenuActionKind.SetHotkey => {
+            if selected_entry(s) is .Some(e) {
+                let alias = kind == MenuActionKind.SetAlias
+                s.menu_query = if alias { s.settings.aliases.lookup(e.id) ?? "" } else { s.settings.hotkey_for_entry(e.id) }
+                s.open_menu = if alias { OpenMenu.SetAlias } else { OpenMenu.SetHotkey }
+            }
+            false
+        }
+        MenuActionKind.ResetEntryRanking => {
+            if selected_entry(s) is .Some(e) {
+                let id = e.id.clone()
+                let _ = s.usage.remove(id)
+                s.pending_actions.push(OsAction.SaveUsage)
+                s.palette.status_message = "Ranking reset"
+            }
+            false
+        }
         MenuActionKind.ToggleClipPin => {
-            let items = s.clipboard.search(s.palette.query, s.clip_filter)
-            if !items.is_empty() {
-                let chosen = items[s.palette.clamped_selection(items.len())]
-                let pinned = s.clipboard.toggle_pin(chosen.id)
-                s.pending_actions.push(OsAction.SaveClipboard)
-                s.palette.status_message = if pinned { "Pinned clip" } else { "Unpinned clip" }
+            if selected_clip_id(s) is .Some(id) {
+                return update_state_inner(mut s, Msg.ToggleClipPin { id })
             }
             false
         }
         MenuActionKind.DeleteClip => {
-            let items = s.clipboard.search(s.palette.query, s.clip_filter)
-            if !items.is_empty() {
-                let chosen = items[s.palette.clamped_selection(items.len())]
-                let _ = s.clipboard.delete(chosen.id)
-                s.pending_actions.push(OsAction.SaveClipboard)
-                s.palette.status_message = "Deleted clipboard entry"
+            if selected_clip_id(s) is .Some(id) {
+                s.confirm_dialog = .Some(ConfirmDialog {
+                    title: "Delete clipboard entry?"
+                    message: "This entry will be removed from history."
+                    confirm_label: "Delete"
+                    kind: ConfirmTarget.DeleteClip { id }
+                })
             }
             false
         }
-        MenuActionKind.ClearUnpinnedClips => {
-            let n = s.clipboard.clear_unpinned()
-            s.pending_actions.push(OsAction.SaveClipboard)
-            s.palette.status_message = "Cleared ${n} unpinned clips"
-            false
-        }
+        MenuActionKind.ClearUnpinnedClips => { s.confirm_dialog = .Some(clear_clips_dialog()); false }
         MenuActionKind.NewSnippet => { open_snippet_editor(mut s, .None); false }
         MenuActionKind.EditSnippet => {
-            let items = s.snippets.search(s.palette.query)
-            if !items.is_empty() {
-                let sn = items[s.palette.clamped_selection(items.len())]
+            if s.palette.mode == core.PaletteMode.Launcher {
+                if selected_entry(s) is .Some(e) && e.kind == core.EntryKind.Snippet && e.item_id is .Some(id) {
+                    open_snippet_editor(mut s, .Some(id))
+                }
+                return false
+            }
+            if library_selection(s, core.PaletteMode.Snippets) is .Some(index) {
+                let sn = s.snippets.snippets[index]
                 open_snippet_editor(mut s, .Some(sn.id))
             }
             false
         }
         MenuActionKind.DeleteSnippet => {
-            let items = s.snippets.search(s.palette.query)
-            if !items.is_empty() {
-                let sn = items[s.palette.clamped_selection(items.len())]
+            if library_selection(s, core.PaletteMode.Snippets) is .Some(index) {
+                let sn = s.snippets.snippets[index]
                 s.confirm_dialog = .Some(ConfirmDialog {
                     title: "Delete Snippet?"
                     message: "Permanently remove \"${sn.name}\"?"
@@ -1681,17 +1859,21 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
         }
         MenuActionKind.NewQuicklink => { open_quicklink_editor(mut s, .None); false }
         MenuActionKind.EditQuicklink => {
-            let items = s.quicklinks.search(s.palette.query)
-            if !items.is_empty() {
-                let ql = items[s.palette.clamped_selection(items.len())]
+            if s.palette.mode == core.PaletteMode.Launcher {
+                if selected_entry(s) is .Some(e) && e.kind == core.EntryKind.Quicklink && e.item_id is .Some(id) {
+                    open_quicklink_editor(mut s, .Some(id))
+                }
+                return false
+            }
+            if library_selection(s, core.PaletteMode.Quicklinks) is .Some(index) {
+                let ql = s.quicklinks.items[index]
                 open_quicklink_editor(mut s, .Some(ql.id))
             }
             false
         }
         MenuActionKind.DeleteQuicklink => {
-            let items = s.quicklinks.search(s.palette.query)
-            if !items.is_empty() {
-                let ql = items[s.palette.clamped_selection(items.len())]
+            if library_selection(s, core.PaletteMode.Quicklinks) is .Some(index) {
+                let ql = s.quicklinks.items[index]
                 s.confirm_dialog = .Some(ConfirmDialog {
                     title: "Delete Quicklink?"
                     message: "Permanently remove \"${ql.name}\"?"
@@ -1703,18 +1885,16 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
         }
         MenuActionKind.NewNote => { open_note_editor(mut s, .None); false }
         MenuActionKind.EditNote => {
-            let items = s.notes.search(s.palette.query)
-            if !items.is_empty() {
-                let n = items[s.palette.clamped_selection(items.len())]
+            if library_selection(s, core.PaletteMode.Notes) is .Some(index) {
+                let n = s.notes.notes[index]
                 open_note_editor(mut s, .Some(n.id))
             }
             false
         }
-        MenuActionKind.OpenNotesWindow => { s.show_notes_window = true; false }
+        MenuActionKind.OpenNotesWindow => update_state_inner(mut s, Msg.OpenNotesWin)
         MenuActionKind.DeleteNote => {
-            let items = s.notes.search(s.palette.query)
-            if !items.is_empty() {
-                let n = items[s.palette.clamped_selection(items.len())]
+            if library_selection(s, core.PaletteMode.Notes) is .Some(index) {
+                let n = s.notes.notes[index]
                 s.confirm_dialog = .Some(ConfirmDialog {
                     title: "Delete Note?"
                     message: "Delete \"${core.derive_note_title(n.body)}\"?"
@@ -1726,17 +1906,21 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
         }
         MenuActionKind.NewCustomCommand => { open_custom_cmd_editor(mut s, .None); false }
         MenuActionKind.EditCustomCommand => {
-            let items = s.custom_commands.search(s.palette.query)
-            if !items.is_empty() {
-                let cc = items[s.palette.clamped_selection(items.len())]
+            if s.palette.mode == core.PaletteMode.Launcher {
+                if selected_entry(s) is .Some(e) && e.kind == core.EntryKind.CustomCommand && e.item_id is .Some(id) {
+                    open_custom_cmd_editor(mut s, .Some(id))
+                }
+                return false
+            }
+            if library_selection(s, core.PaletteMode.CustomCommands) is .Some(index) {
+                let cc = s.custom_commands.commands[index]
                 open_custom_cmd_editor(mut s, .Some(cc.id))
             }
             false
         }
         MenuActionKind.DeleteCustomCommand => {
-            let items = s.custom_commands.search(s.palette.query)
-            if !items.is_empty() {
-                let cc = items[s.palette.clamped_selection(items.len())]
+            if library_selection(s, core.PaletteMode.CustomCommands) is .Some(index) {
+                let cc = s.custom_commands.commands[index]
                 s.confirm_dialog = .Some(ConfirmDialog {
                     title: "Delete Custom Command?"
                     message: "Delete \"${cc.name}\"?"
@@ -1747,17 +1931,7 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
             false
         }
         MenuActionKind.MoveFileToTrash => {
-            let path: Option<str> = if s.palette.mode == core.PaletteMode.FileSearch {
-                let items = s.files.search(s.palette.query, s.file_filter, 50u64)
-                if items.is_empty() { .None } else { .Some(items[s.palette.clamped_selection(items.len())].path.clone()) }
-            } else {
-                let ranked = launcher_rows(s)
-                let hits = launcher_file_hits(s)
-                let total = ranked.len() + hits.len()
-                let sel = s.palette.clamped_selection(total)
-                if sel >= ranked.len() && total > 0u64 { .Some(hits[sel - ranked.len()].path.clone()) } else { .None }
-            }
-            if path is .Some(p) {
+            if selected_path(s, false) is .Some(p) {
                 s.confirm_dialog = .Some(ConfirmDialog {
                     title: "Move to Trash?"
                     message: "Move ${p} to Trash?"
@@ -1767,21 +1941,27 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
             }
             false
         }
-        MenuActionKind.CopyEmoji => { let _ = activate_selected(mut s); false }
         MenuActionKind.ToggleEmojiPin => {
-            let items = s.emoji.search(s.palette.query, s.emoji_category)
+            let items = s.emoji_results.view_of()
             if !items.is_empty() {
                 let em = items[s.palette.clamped_selection(items.len())]
-                let pinned = s.emoji.toggle_pin(em.glyph)
+                let glyph = em.glyph.clone()
+                let pinned = s.emoji.toggle_pin(glyph)
+                s.emoji_results = s.emoji.search(s.palette.query, s.emoji_category)
+                s.palette.selection = s.palette.clamped_selection(s.emoji_results.len())
+                for i in 0u64..s.emoji_results.len() {
+                    if s.emoji_results[i].glyph == glyph { s.palette.selection = i; break }
+                }
+                s.needs_scroll_sync = true
                 s.pending_actions.push(OsAction.SaveEmoji)
-                s.palette.status_message = if pinned { "Pinned ${em.glyph}" } else { "Unpinned ${em.glyph}" }
+                s.palette.status_message = if pinned { "Pinned ${glyph}" } else { "Unpinned ${glyph}" }
             }
             false
         }
-        MenuActionKind.OpenSettingsWindow => { s.show_settings_window = true; false }
-        MenuActionKind.OpenAiChatWindow => { s.show_ai_window = true; false }
+        MenuActionKind.OpenSettingsWindow => update_state_inner(mut s, Msg.OpenSettingsWin { tab: s.settings_tab })
+        MenuActionKind.OpenAiChatWindow => update_state_inner(mut s, Msg.OpenAiChatWin)
         MenuActionKind.ToggleAppearanceMode => {
-            s.settings.appearance = if is_dark_theme(s.settings.appearance) {
+            s.settings.appearance = if is_dark_theme(s) {
                 core.AppearanceMode.Light
             } else {
                 core.AppearanceMode.Dark
@@ -1790,75 +1970,329 @@ priv fn run_menu_action(mut s: BloodcastApp, kind: MenuActionKind) -> bool {
             false
         }
         MenuActionKind.ExportBackup => { s.pending_actions.push(OsAction.ExportBackup); false }
-        MenuActionKind.ImportBackup => { s.pending_actions.push(OsAction.ImportBackup); false }
+        MenuActionKind.ImportBackup => { s.confirm_dialog = .Some(restore_dialog()); false }
         MenuActionKind.OpenAbout => { s.palette.push(core.PaletteMode.About); false }
         MenuActionKind.QuitApp => true
     }
 }
 
+priv fn clear_clips_dialog() -> ConfirmDialog {
+    ConfirmDialog {
+        title: "Clear clipboard history?"
+        message: "Only pinned entries will be kept. This cannot be undone."
+        confirm_label: "Clear"
+        kind: ConfirmTarget.ClearClips
+    }
+}
+
+priv fn restore_dialog() -> ConfirmDialog {
+    ConfirmDialog {
+        title: "Restore from backup?"
+        message: "Replace settings, snippets, quicklinks, notes, commands, layouts, rooms, emoji and calculator history? A recovery copy will be saved."
+        confirm_label: "Restore"
+        kind: ConfirmTarget.RestoreBackup
+    }
+}
+
+/// Remove bindings only when their user-created entry was actually deleted.
+/// Temporarily unavailable applications and disabled commands retain their settings.
+priv fn forget_entry(mut s: BloodcastApp, id: str) {
+    let changed = false
+    if s.settings.favorites.contains(id) { let _ = s.settings.toggle_favorite(id); changed = true }
+    if s.settings.hidden_ids.contains(id) { let _ = s.settings.toggle_hidden(id); changed = true }
+    if s.settings.aliases.lookup(id).is_some() { s.settings.remove_alias(id); changed = true }
+    if !s.settings.hotkey_for_entry(id).is_empty() { s.settings.remove_app_hotkey(id); changed = true }
+    if changed { s.pending_actions.push(OsAction.SaveSettings) }
+    if s.usage.lookup(id).is_some() {
+        let _ = s.usage.remove(id)
+        s.pending_actions.push(OsAction.SaveUsage)
+    }
+}
+
+priv fn perform_confirmed(mut s: BloodcastApp, move kind: ConfirmTarget) {
+    match move kind {
+        ConfirmTarget.SystemAction { id } => {
+            s.pending_actions.push(OsAction.RunSystemAction { id: id })
+            dismiss_palette(mut s)
+        }
+        ConfirmTarget.DeleteSnippet { id } => {
+            if !s.snippets.delete(id) { return }
+            forget_entry(mut s, "snippet:${id}")
+            s.pending_actions.push(OsAction.SaveSnippets)
+            s.palette.status_message = "Deleted snippet"
+        }
+        ConfirmTarget.DeleteQuicklink { id } => {
+            if !s.quicklinks.delete(id) { return }
+            forget_entry(mut s, "quicklink:${id}")
+            s.pending_actions.push(OsAction.SaveQuicklinks)
+            s.palette.status_message = "Deleted quicklink"
+        }
+        ConfirmTarget.DeleteNote { id } => {
+            let _ = s.notes.delete(id)
+            s.note_list = DocumentList { scroll: true }
+            if s.active_note_id == .Some(id) {
+                s.active_note_id = if s.notes.notes.is_empty() { .None } else { .Some(s.notes.notes[0u64].id) }
+            }
+            s.pending_actions.push(OsAction.SaveNotes)
+            s.palette.status_message = "Deleted note"
+        }
+        ConfirmTarget.DeleteCustomCommand { id } => {
+            if !s.custom_commands.delete(id) { return }
+            forget_entry(mut s, "custom-command:${id}")
+            s.pending_actions.push(OsAction.SaveCustomCommands)
+            s.palette.status_message = "Deleted custom command"
+        }
+        ConfirmTarget.DeleteClip { id } => {
+            let _ = s.clipboard.delete(id)
+            if s.palette.mode == core.PaletteMode.Clipboard { refresh_clip_results(mut s, .None) }
+            s.pending_actions.push(OsAction.SaveClipboard)
+            s.palette.status_message = "Deleted clipboard entry"
+        }
+        ConfirmTarget.DeleteLayout { id } => {
+            if s.layouts.delete(id) {
+                forget_entry(mut s, "window-layout:${id}")
+                s.pending_actions.push(OsAction.SaveLayouts)
+                s.layout_feedback = "Deleted layout"
+            }
+        }
+        ConfirmTarget.DeleteRoom { id } => {
+            if s.rooms.delete(id) {
+                forget_entry(mut s, "window-room:${id}")
+                s.pending_actions.push(OsAction.SaveRooms)
+                s.layout_feedback = "Deleted room"
+            }
+        }
+        ConfirmTarget.ResetRanking => {
+            s.usage = Map.new()
+            s.pending_actions.push(OsAction.SaveUsage)
+            s.settings_feedback = "Reset learned ranking"
+        }
+        ConfirmTarget.LimitClips { limit } => {
+            let selected = selected_clip_id(s)
+            let before = s.clipboard.items.len()
+            s.settings.clipboard_history_limit = limit
+            s.clipboard.max_items = limit
+            s.clipboard.trim_to_limit()
+            if before != s.clipboard.items.len() {
+                if s.palette.mode == core.PaletteMode.Clipboard { refresh_clip_results(mut s, selected) }
+                s.pending_actions.push(OsAction.SaveClipboard)
+            }
+            s.pending_actions.push(OsAction.SaveSettings)
+        }
+        ConfirmTarget.ClearClips => {
+            let n = s.clipboard.clear_unpinned()
+            if s.palette.mode == core.PaletteMode.Clipboard { refresh_clip_results(mut s, .None) }
+            s.pending_actions.push(OsAction.SaveClipboard)
+            s.palette.status_message = "Cleared ${n} unpinned entries"
+            s.settings_feedback = s.palette.status_message.clone()
+        }
+        ConfirmTarget.DeleteConversation { id } => {
+            let active = s.ai_chats.active_id == .Some(id)
+            let _ = s.chat_drafts.remove(id)
+            if s.chat_running == .Some(id) { cancel_job(mut s, JobKind.Chat) }
+            if s.chat_failure == .Some(id) { s.chat_failure = .None }
+            s.ai_chats.delete_conversation(id)
+            if active {
+                restore_chat_draft(mut s)
+                s.chat_list = DocumentList { scroll: true }
+                s.chat_scroll = true
+            }
+            s.pending_actions.push(OsAction.SaveAiChats)
+        }
+        ConfirmTarget.RemoveApiKey { account } => {
+            s.pending_actions.push(OsAction.ClearAiApiKeyFromKeychain { account: move account })
+        }
+        ConfirmTarget.RestoreBackup => s.pending_actions.push(OsAction.ImportBackup)
+        ConfirmTarget.TrashPaths { paths } => {
+            s.pending_actions.push(OsAction.MoveToTrash { paths: move paths })
+            if s.palette.mode == core.PaletteMode.Uninstall {
+                let _ = s.palette.pop()
+            }
+        }
+    }
+}
+
 /// Pure state transition function driving both the live GUI and headless tests.
 pub fn update_state(mut s: BloodcastApp, move msg: Msg) -> bool {
+    match msg {
+        Msg.SearchSettings { .. } | Msg.MoveSettingsTab { .. } | Msg.SelectSettingsTab { .. }
+        | Msg.OpenSettingsWin { .. } => { s.scroll_settings_tab = true }
+        _ => {}
+    }
+    if s.settings_picker != PreferencePicker.None {
+        match msg {
+            Msg.SearchSettings { .. } | Msg.MoveSettingsTab { .. } | Msg.SelectSettingsTab { .. }
+            | Msg.OpenSettingsWin { .. } | Msg.CloseSettingsWin | Msg.SetHotkey { .. } | Msg.SetHyperKey { .. }
+            | Msg.SetEscapeBehavior { .. } | Msg.SetAppearance { .. } | Msg.SetClipboardLimit { .. }
+            | Msg.SetWindowGap { .. } | Msg.SetAiProvider { .. } => { s.settings_picker = PreferencePicker.None }
+            _ => {}
+        }
+    }
     let keep_cache = match msg {
-        Msg.MoveUp | Msg.MoveDown | Msg.SelectRow { index: _ } | Msg.FocusSearch | Msg.PollClipboardTick
+        Msg.ArgumentChanged { text: _ } | Msg.MoveUp | Msg.MoveDown | Msg.MoveHorizontal { delta: _ } | Msg.JumpPage { down: _ }
+        | Msg.JumpSection { down: _ } | Msg.SelectRow { index: _ } | Msg.FocusSearch | Msg.PollClipboardTick | Msg.CheckIndex | Msg.ReindexFilesNow | Msg.RefreshApplications
         | Msg.ToggleActionsMenu | Msg.ToggleAppMenu | Msg.CloseMenu | Msg.MenuQueryChanged { text: _ }
         | Msg.PaletteWindowChanged { focused: _ } | Msg.HidePalette | Msg.TogglePaletteVisibility
         | Msg.OpenSettingsWin { tab: _ } | Msg.CloseSettingsWin | Msg.SelectSettingsTab { tab: _ }
-        | Msg.OpenNotesWin | Msg.CloseNotesWin | Msg.OpenAiChatWin | Msg.CloseAiChatWin => true
+        | Msg.SearchSettings { text: _ } | Msg.MoveSettingsTab { down: _ } | Msg.TogglePreference { .. }
+        | Msg.OpenNotesWin | Msg.CloseNotesWin | Msg.OpenAiChatWin | Msg.CloseAiChatWin
+        | Msg.SidebarQuery { .. } | Msg.MoveSidebar { .. } | Msg.CopyChatMessage { .. }
+        | Msg.AiChatInputChanged { .. } | Msg.AiChatSelect { .. } | Msg.NotesWinBodyChanged { .. } | Msg.NotesWinSelect { .. } => true
         _ => false
     }
-    let quit = update_state_inner(mut s, move msg)
-    if !keep_cache {
-        s.ranked_cache_valid = false
+    let library_query_changed = match msg {
+        Msg.ClearFilter | Msg.QueryChanged { .. } | Msg.BackOrClear => true
+        _ => false
     }
-    if !s.ranked_cache_valid && s.palette.mode == core.PaletteMode.Launcher {
+    let emoji_changed = match msg {
+        Msg.ClearFilter | Msg.QueryChanged { text: _ } | Msg.SetEmojiCategory { category: _ } | Msg.BackOrClear => true
+        _ => false
+    }
+    let clips_changed = match msg {
+        Msg.ClearFilter | Msg.QueryChanged { text: _ } | Msg.SetClipFilter { filter: _ } | Msg.BackOrClear => true
+        _ => false
+    }
+    let files_changed = match msg {
+        Msg.ClearFilter | Msg.QueryChanged { text: _ } | Msg.SetFileFilter { filter: _ } | Msg.BackOrClear => true
+        _ => false
+    }
+    let commands_changed = match msg {
+        Msg.ToggleWindowManagement | Msg.ToggleFileSearch | Msg.ToggleCalculator | Msg.SetAiEnabled { enabled: _ } => true
+        _ => false
+    }
+    let queued = s.pending_actions.len()
+    let previous_mode = s.palette.mode
+    let from_settings = s.settings_editor
+    let was_visible = s.palette_visible
+    let previous_focus = s.palette_focus
+    let menu = s.open_menu
+    let confirming = s.confirm_dialog.is_some()
+    let prompting = s.prompt.is_some()
+    if s.join_on_load {
+        match msg {
+            Msg.QueryChanged { text: _ } | Msg.MoveUp | Msg.MoveDown | Msg.SelectRow { index: _ }
+            | Msg.JumpPage { down: _ } | Msg.JumpSection { down: _ } | Msg.ToggleActionsMenu
+            | Msg.ToggleAppMenu | Msg.BackOrClear | Msg.RefreshResults => { s.join_on_load = false }
+            _ => {}
+        }
+    }
+    let quit = update_state_inner(mut s, move msg)
+    // Resetting the search stack without hiding the key window produces no new focus event.
+    if was_visible && s.palette_visible && previous_focus == .Some(true) && s.palette_focus.is_none() {
+        s.palette_focus = previous_focus
+    }
+    if previous_mode != s.palette.mode {
+        s.preview_path = ""
+        leave_lookup(mut s, previous_mode)
+    } else if previous_mode == core.PaletteMode.Dictionary && s.dict_state != LoadState.Idle
+        && std.text.trim_view(s.palette.query) != s.dict_word {
+        clear_definition(mut s)
+    }
+    if quit { s.quit_requested = true; return true }
+    let items_changed = for i in queued..s.pending_actions.len() {
+        match s.pending_actions[i] {
+            OsAction.SaveQuicklinks | OsAction.SaveCustomCommands | OsAction.SaveSnippets
+            | OsAction.SaveLayouts | OsAction.SaveRooms => break true
+            _ => {}
+        }
+    } else { false }
+    if commands_changed || items_changed { rebuild_catalog(mut s) }
+    let library_changed = items_changed || for i in queued..s.pending_actions.len() {
+        match s.pending_actions[i] {
+            OsAction.SaveSettings | OsAction.SaveCalcHistory | OsAction.SaveNotes => break true
+            _ => {}
+        }
+    } else { false }
+    if previous_mode != s.palette.mode || library_query_changed || library_changed || (!was_visible && s.palette_visible) {
+        refresh_library_rows(mut s)
+    }
+    if from_settings && editor_mode(previous_mode) && s.palette.mode == core.PaletteMode.Launcher {
+        if s.show_settings_window {
+            s.settings_feedback = s.palette.status_message.clone()
+            s.bring_forward = .Some(WinId.Settings)
+        }
+        dismiss_palette(mut s)
+    }
+    if s.palette.mode == core.PaletteMode.CommandOutput && files_changed {
+        s.cmd_filtered = filter_output(s.cmd_output_text, s.palette.query)
+    }
+    if menu != s.open_menu { s.menu_error = "" }
+    if previous_mode != s.palette.mode || menu != s.open_menu || confirming != s.confirm_dialog.is_some()
+        || prompting != s.prompt.is_some() {
+        s.needs_focus_search = true
+        s.needs_scroll_sync = true
+        if !was_visible && s.palette.mode != core.PaletteMode.Launcher && previous_mode != s.palette.mode {
+            s.palette_visible = true
+        }
+    }
+    if s.palette.mode == core.PaletteMode.Emoji && (previous_mode != s.palette.mode || emoji_changed || !was_visible) {
+        s.emoji_results = s.emoji.search(s.palette.query, s.emoji_category)
+        s.palette.selection = s.palette.clamped_selection(s.emoji_results.len())
+    }
+    if s.palette.mode == core.PaletteMode.Clipboard && (previous_mode != s.palette.mode || clips_changed || !was_visible) {
+        refresh_clip_results(mut s, .None)
+    }
+    if s.palette.mode == core.PaletteMode.FileSearch && (previous_mode != s.palette.mode || files_changed || !was_visible) {
+        refresh_file_results(mut s)
+    }
+    if s.palette.mode == core.PaletteMode.Launcher && s.palette_visible && (!keep_cache || !was_visible || previous_mode != s.palette.mode) {
         refresh_launcher_cache(mut s)
     }
+    if !s.preview_path.is_empty() && !is_preview_selection(s) { s.preview_path = "" }
     quit
 }
 
 priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
     match move msg {
         Msg.QueryChanged { text } => {
+            s.preview_path = ""
             s.palette.set_query(text)
             let _ = s.palette.collapse_query_line_breaks()
             s.palette.status_message = ""
             s.needs_scroll_sync = true
             false
         }
-        Msg.MoveUp => {
-            if s.open_menu != OpenMenu.None {
-                let items = active_menu_items(s)
-                if !items.is_empty() {
-                    s.menu_selection = if s.menu_selection == 0u64 { items.len() - 1u64 } else { s.menu_selection - 1u64 }
-                }
-                return false
-            }
+        Msg.MoveUp => { move_selection(mut s, false); false }
+        Msg.MoveDown => { move_selection(mut s, true); false }
+        Msg.MoveHorizontal { delta } => {
             let count = current_row_count(s)
-            s.palette.move_selection(-1, count)
+            s.palette.move_selection(delta, count)
             s.needs_scroll_sync = true
             false
         }
-        Msg.MoveDown => {
-            if s.open_menu != OpenMenu.None {
-                let items = active_menu_items(s)
-                if !items.is_empty() {
-                    s.menu_selection = if s.menu_selection + 1u64 >= items.len() { 0u64 } else { s.menu_selection + 1u64 }
-                }
-                return false
+        Msg.JumpPage { down } => { jump_results(mut s, down, false); false }
+        Msg.JumpSection { down } => { jump_results(mut s, down, true); false }
+        Msg.MoveFavorite { down } => { move_favorite(mut s, down); false }
+        Msg.Dismiss => { dismiss_palette(mut s); false }
+        Msg.PopToRoot => {
+            dismiss_palette(mut s)
+            s.palette_visible = true
+            s.needs_focus_search = true
+            false
+        }
+        Msg.GoBack => {
+            if !s.preview_path.is_empty() { toggle_preview(mut s); return false }
+            if s.prompt.is_some() {
+                return update_state_inner(mut s, Msg.CancelArgument)
             }
-            let count = current_row_count(s)
-            s.palette.move_selection(1, count)
+            if !s.palette.pop() { s.palette.return_to_launcher() }
+            s.needs_focus_search = true
             s.needs_scroll_sync = true
             false
         }
         Msg.SelectRow { index } => {
+            s.needs_focus_search = true
             s.palette.selection = index
             s.needs_scroll_sync = true
             false
         }
         Msg.Activate => {
             if s.confirm_dialog.is_some() {
-                return update_state(mut s, Msg.ConfirmAccept)
+                return false
+            }
+            if editing_binding(s) {
+                save_binding(mut s)
+                return false
             }
             if s.open_menu != OpenMenu.None {
                 let items = active_menu_items(s)
@@ -1866,12 +2300,12 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
                     let idx = if s.menu_selection >= items.len() { 0u64 } else { s.menu_selection }
                     return run_menu_action(mut s, items[idx].kind)
                 }
-                s.open_menu = OpenMenu.None
                 return false
             }
             activate_selected(mut s)
         }
         Msg.ActivateRow { index } => {
+            if s.confirm_dialog.is_some() || s.open_menu != OpenMenu.None || s.prompt.is_some() { return false }
             s.palette.selection = index
             activate_selected(mut s)
         }
@@ -1906,18 +2340,17 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
                 return false
             }
             if s.open_menu != OpenMenu.None {
-                if !s.menu_query.is_empty() {
-                    s.menu_query = ""
-                    s.menu_selection = 0u64
-                } else {
-                    s.open_menu = OpenMenu.None
-                    s.needs_focus_search = true
-                }
+                s.open_menu = if editing_binding(s) { OpenMenu.Actions } else { OpenMenu.None }
+                s.menu_query = ""
+                s.menu_selection = 0u64
                 return false
             }
-            if s.ql_prompt_id.is_some() {
-                s.ql_prompt_id = .None
-                s.ql_prompt_arg = ""
+            if !s.preview_path.is_empty() { toggle_preview(mut s); return false }
+            if s.prompt.is_some() {
+                return update_state_inner(mut s, Msg.CancelArgument)
+            }
+            if s.settings.escape_behavior == core.EscapeBehavior.CloseAndPopToRoot && !editor_mode(s.palette.mode) {
+                dismiss_palette(mut s)
                 return false
             }
             if s.palette.mode != core.PaletteMode.Launcher {
@@ -1935,17 +2368,19 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             }
         }
         Msg.TogglePaletteVisibility => {
-            s.palette_visible = !s.palette_visible
-            s.palette_was_focused = false
-            if s.palette_visible {
-                s.needs_focus_search = true
-                s.needs_scroll_sync = true
+            if s.palette_visible && s.palette_focus != .Some(false) {
+                suspend_palette(mut s)
+            } else {
+                if s.palette_visible {
+                    s.bring_forward = .Some(WinId.Palette)
+                    s.needs_target_capture = true
+                }
+                summon_palette(mut s)
             }
             false
         }
         Msg.HidePalette => {
-            s.palette_visible = false
-            s.palette_was_focused = false
+            dismiss_palette(mut s)
             false
         }
         Msg.OpenMode { mode } => {
@@ -1964,10 +2399,10 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
                 let idx = (slot - 1u8).to_u64()
                 if idx < s.settings.favorites.len() {
                     let target_id = s.settings.favorites[idx]
-                    let all = all_launcher_entries(s)
-                    for e in all {
+                    for e in s.catalog {
                         if e.id == target_id {
-                            return activate_launcher_entry(mut s, e)
+                            let selected = e.clone()
+                            return activate_launcher_entry(mut s, selected)
                         }
                     }
                 }
@@ -1975,22 +2410,41 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             false
         }
         Msg.RunAppHotkey { slot } => {
-            if slot < s.settings.app_hotkeys.len() {
-                let hk = s.settings.app_hotkeys[slot]
-                let all = all_launcher_entries(s)
-                for e in all {
-                    if e.id == hk.entry_id {
-                        return activate_launcher_entry(mut s, e)
+            if slot >= s.settings.app_hotkeys.len() || s.confirm_dialog.is_some() { return false }
+            // A global shortcut can arrive after a switch to a different app without a focus event.
+            s.needs_target_capture = true
+            let hk = s.settings.app_hotkeys[slot]
+            for e in s.catalog {
+                if e.id != hk.entry_id { continue }
+                let selected = e.clone()
+                if has_draft(s) {
+                    if !independent_shortcut(selected) {
+                        summon_palette(mut s)
+                        s.bring_forward = .Some(WinId.Palette)
+                        s.palette.status_message = "Finish or cancel this draft first"
+                        return false
                     }
-                }
-                if !hk.target.trim().is_empty() {
-                    s.pending_actions.push(OsAction.OpenTarget { target: hk.target.clone() })
+                } else {
                     dismiss_palette(mut s)
+                    s.palette_visible = true
+                    s.needs_focus_search = true
+                }
+                let quit = activate_launcher_entry(mut s, selected)
+                if s.palette_visible { s.bring_forward = .Some(WinId.Palette) }
+                return quit
+            }
+            if hk.entry_id.starts_with("app:") || hk.entry_id.starts_with("custom:") {
+                // Also normalize shortcuts saved by older builds.
+                if core.detect_destination(hk.target, s.home_dir) is .Some(dest) {
+                    s.pending_actions.push(OsAction.OpenTarget { target: destination_target(move dest) })
+                    suspend_palette(mut s)
                 }
             }
             false
         }
         Msg.ToggleActionsMenu => {
+            if s.confirm_dialog.is_some() { return false }
+            s.compact_expanded = true
             s.open_menu = if s.open_menu == OpenMenu.Actions { OpenMenu.None } else { OpenMenu.Actions }
             s.menu_query = ""
             s.menu_selection = 0u64
@@ -2010,45 +2464,28 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         }
         Msg.MenuQueryChanged { text } => {
             s.menu_query = text
+            s.menu_error = ""
             s.menu_selection = 0u64
+            s.needs_scroll_sync = true
             false
         }
         Msg.RunMenuAction { kind } => run_menu_action(mut s, kind)
+        Msg.RequestClearClips => { s.settings_dialog = .Some(clear_clips_dialog()); false }
+        Msg.RequestImport => { s.settings_dialog = .Some(restore_dialog()); false }
+        Msg.RespondToDialog { win, accept } => {
+            let dlg = match win {
+                WinId.Palette => std.mem.replace(mut s.confirm_dialog, .None)
+                WinId.Settings => std.mem.replace(mut s.settings_dialog, .None)
+                WinId.Notes => std.mem.replace(mut s.notes_dialog, .None)
+                WinId.AiChat => std.mem.replace(mut s.chat_dialog, .None)
+            }
+            if accept && dlg is .Some(d) { perform_confirmed(mut s, move d.kind) }
+            false
+        }
         Msg.ConfirmAccept => {
             let dlg = std.mem.replace(mut s.confirm_dialog, .None)
             if dlg is .Some(d) {
-                match d.kind {
-                    ConfirmTarget.SystemAction { id } => {
-                        s.pending_actions.push(OsAction.RunSystemAction { id: id })
-                        dismiss_palette(mut s)
-                    }
-                    ConfirmTarget.DeleteSnippet { id } => {
-                        let _ = s.snippets.delete(id)
-                        s.pending_actions.push(OsAction.SaveSnippets)
-                        s.palette.status_message = "Deleted snippet"
-                    }
-                    ConfirmTarget.DeleteQuicklink { id } => {
-                        let _ = s.quicklinks.delete(id)
-                        s.pending_actions.push(OsAction.SaveQuicklinks)
-                        s.palette.status_message = "Deleted quicklink"
-                    }
-                    ConfirmTarget.DeleteNote { id } => {
-                        let _ = s.notes.delete(id)
-                        s.pending_actions.push(OsAction.SaveNotes)
-                        s.palette.status_message = "Deleted note"
-                    }
-                    ConfirmTarget.DeleteCustomCommand { id } => {
-                        let _ = s.custom_commands.delete(id)
-                        s.pending_actions.push(OsAction.SaveCustomCommands)
-                        s.palette.status_message = "Deleted custom command"
-                    }
-                    ConfirmTarget.TrashPaths { paths } => {
-                        s.pending_actions.push(OsAction.MoveToTrash { paths: move paths })
-                        if s.palette.mode == core.PaletteMode.Uninstall {
-                            let _ = s.palette.pop()
-                        }
-                    }
-                }
+                perform_confirmed(mut s, move d.kind)
             }
             false
         }
@@ -2056,9 +2493,20 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             s.confirm_dialog = .None
             false
         }
-        Msg.SetClipFilter { filter } => { s.clip_filter = filter; s.palette.selection = 0u64; s.needs_scroll_sync = true; false }
-        Msg.SetFileFilter { filter } => { s.file_filter = filter; s.palette.selection = 0u64; s.needs_scroll_sync = true; false }
-        Msg.SetEmojiCategory { category } => { s.emoji_category = category; s.palette.selection = 0u64; s.needs_scroll_sync = true; false }
+        Msg.ClearFilter => {
+            s.clip_filter = core.ClipFilter.All
+            s.file_filter = fileindex.FileFilter.All
+            s.emoji_category = core.EmojiCategory.All
+            s.palette.set_query("")
+            s.palette.selection = 0u64
+            s.palette.status_message = ""
+            s.needs_scroll_sync = true
+            s.needs_focus_search = true
+            false
+        }
+        Msg.SetClipFilter { filter } => { s.clip_filter = filter; s.palette.selection = 0u64; s.needs_scroll_sync = true; s.needs_focus_search = true; false }
+        Msg.SetFileFilter { filter } => { s.file_filter = filter; s.palette.selection = 0u64; s.needs_scroll_sync = true; s.needs_focus_search = true; false }
+        Msg.SetEmojiCategory { category } => { s.emoji_category = category; s.palette.selection = 0u64; s.needs_scroll_sync = true; s.needs_focus_search = true; false }
         Msg.SetSkinTone { tone } => {
             s.emoji.skin_tone = tone
             s.pending_actions.push(OsAction.SaveEmoji)
@@ -2067,6 +2515,7 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         }
         Msg.ToggleClipPin { id } => {
             let pinned = s.clipboard.toggle_pin(id)
+            refresh_clip_results(mut s, .Some(id))
             s.pending_actions.push(OsAction.SaveClipboard)
             s.palette.status_message = if pinned { "Pinned clip" } else { "Unpinned clip" }
             false
@@ -2091,19 +2540,9 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         Msg.QuicklinkDraftLink { text } => { s.ql_draft_link = text; false }
         Msg.QuicklinkDraftAlias { text } => { s.ql_draft_alias = text; false }
         Msg.SaveQuicklinkDraft => { save_quicklink_draft(mut s); false }
-        Msg.QuicklinkArgChanged { text } => { s.ql_prompt_arg = text; false }
-        Msg.SubmitQuicklinkArg => {
-            if s.ql_prompt_id is .Some(pid) {
-                if s.quicklinks.find_by_id(pid) is .Some(ql) {
-                    let arg = s.ql_prompt_arg.clone()
-                    open_resolved_quicklink(mut s, ql, arg)
-                }
-            }
-            s.ql_prompt_id = .None
-            s.ql_prompt_arg = ""
-            false
-        }
-        Msg.CancelQuicklinkArg => { s.ql_prompt_id = .None; s.ql_prompt_arg = ""; false }
+        Msg.ArgumentChanged { text } => { s.prompt_value = text; s.palette.status_message = ""; false }
+        Msg.SubmitArgument => { submit_argument(mut s); false }
+        Msg.CancelArgument => { s.prompt = .None; s.prompt_value = ""; s.palette.status_message = ""; false }
         Msg.CustomCmdDraftName { text } => { s.cc_draft_name = text; false }
         Msg.CustomCmdDraftScript { text } => { s.cc_draft_script = text; false }
         Msg.CustomCmdDraftArg { text } => { s.cc_draft_arg = text; false }
@@ -2111,53 +2550,174 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         Msg.SaveCustomCmdDraft => { save_custom_cmd_draft(mut s); false }
         Msg.NoteDraftBody { text } => { s.note_draft_body = text; false }
         Msg.SaveNoteDraft => { save_note_draft(mut s); false }
-        Msg.QuickAiRunAction { action } => {
-            s.quick_ai_prompt = core.ai_quick_action_title(action)
-            s.quick_ai_response = "Running ${core.ai_quick_action_title(action)} on clipboard..."
-            s.pending_actions.push(OsAction.RunAiQuickAction { action: action })
+        Msg.StopJob { kind } => { cancel_job(mut s, kind); false }
+        Msg.RetryQuickAi => {
+            let prompt = s.quick_ai_prompt.clone()
+            let action = s.quick_action
+            ask_quick(mut s, prompt, action)
             false
         }
+        Msg.QuickAiRunAction { action } => { ask_quick(mut s, "", .Some(action)); false }
         Msg.CopyQuickAi => {
-            if !s.quick_ai_response.is_empty() {
+            if !s.quick_ai_busy && !s.quick_ai_failed && !s.quick_ai_response.is_empty() {
                 s.pending_actions.push(OsAction.CopyToPasteboard { text: s.quick_ai_response.clone() })
-                s.palette.status_message = "Copied AI response"
+                s.palette.status_message = "Copied answer"
             }
             false
         }
-        Msg.RerunLastCommand => { let _ = activate_selected(mut s); false }
+        Msg.RerunLastCommand => {
+            if !s.command_busy && !s.last_shell_script.is_empty() {
+                let title = s.cmd_output_title.clone()
+                let script = s.last_shell_script.clone()
+                let argument = s.last_shell_argument.clone()
+                queue_script(mut s, title, script, argument, core.CommandOutputMode.FullOutput)
+            }
+            false
+        }
         Msg.CopyCommandOutput => {
-            if !s.cmd_output_text.is_empty() {
-                s.pending_actions.push(OsAction.CopyToPasteboard { text: s.cmd_output_text.clone() })
-                s.palette.status_message = "Copied command output"
+            if !s.command_busy && !visible_command_output(s).is_empty() {
+                s.pending_actions.push(OsAction.CopyToPasteboard { text: visible_command_output(s).to_owned() })
+                s.palette.status_message = if s.palette.query.is_empty() { "Copied command output" } else { "Copied matches" }
             }
             false
         }
-        Msg.RefreshWindows => { s.pending_actions.push(OsAction.RefreshOpenWindows); false }
-        Msg.RefreshMenus => { s.pending_actions.push(OsAction.RefreshMenuItems); false }
-        Msg.RefreshCalendar => { s.pending_actions.push(OsAction.RefreshCalendar); false }
+        Msg.RefreshResults => {
+            if s.palette.mode == core.PaletteMode.Schedule { queue_calendar(mut s, false) } else { queue_access(mut s) }
+            false
+        }
+        Msg.OpenCalendarSettings => {
+            s.pending_actions.push(OsAction.OpenTarget { target: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars" })
+            dismiss_palette(mut s)
+            false
+        }
+        Msg.ExpireSchedule => {
+            if s.palette.mode != core.PaletteMode.Schedule && s.calendar_state == LoadState.Ready {
+                s.calendar.events.clear()
+                s.calendar_state = LoadState.Idle
+            }
+            false
+        }
+        Msg.JoinMeeting { url } => {
+            s.pending_actions.push(OsAction.OpenTarget { target: move url })
+            dismiss_palette(mut s)
+            false
+        }
+        Msg.ToggleUninstallPath { index } => {
+            if s.palette.mode != core.PaletteMode.Uninstall || index == 0u64 || index >= s.uninstall_paths.len() { return false }
+            if s.uninstall_selected.contains(index) {
+                let old = std.mem.take(mut s.uninstall_selected)
+                for i in old {
+                    if i != index { s.uninstall_selected.push(i) }
+                }
+            } else {
+                s.uninstall_selected.push(index)
+            }
+            false
+        }
         Msg.TriggerUninstallTrash => {
-            if !s.uninstall_paths.is_empty() {
-                let copy_paths: Vec<str> = []
-                for p in s.uninstall_paths {
-                    copy_paths.push(p.clone())
+            if s.palette.mode == core.PaletteMode.Uninstall && !s.uninstall_paths.is_empty() {
+                let copy_paths: Vec<str> = [s.uninstall_paths[0u64].clone()]
+                for i in s.uninstall_selected {
+                    copy_paths.push(s.uninstall_paths[i].clone())
                 }
                 s.confirm_dialog = .Some(ConfirmDialog {
                     title: "Uninstall ${s.uninstall_app_name}?"
-                    message: "Move ${copy_paths.len()} item(s) to macOS Trash?"
+                    message: if copy_paths.len() == 1u64 { "Move the application to Trash? Its data will stay on this Mac." } else { "Move the application and ${copy_paths.len() - 1u64} selected data items to Trash?" }
                     confirm_label: "Move to Trash"
                     kind: ConfirmTarget.TrashPaths { paths: move copy_paths }
                 })
             }
             false
         }
-        Msg.OpenSettingsWin { tab } => { s.show_settings_window = true; s.settings_tab = tab; false }
-        Msg.CloseSettingsWin => { s.show_settings_window = false; false }
-        Msg.SelectSettingsTab { tab } => { s.settings_tab = tab; false }
-        Msg.OpenNotesWin => { s.show_notes_window = true; false }
-        Msg.CloseNotesWin => { s.show_notes_window = false; false }
-        Msg.NotesWinSelect { id } => { s.active_note_id = .Some(id); false }
+        Msg.DeleteSettingsItem { tab, id } => {
+            if tab == SettingsTab.Snippets && s.snippets.find_by_id(id) is .Some(sn) {
+                s.settings_dialog = .Some(ConfirmDialog {
+                    title: "Delete snippet?"
+                    message: "Delete “${sn.name}” and its launcher shortcuts? This cannot be undone."
+                    confirm_label: "Delete"
+                    kind: ConfirmTarget.DeleteSnippet { id }
+                })
+            } else if tab == SettingsTab.Quicklinks && s.quicklinks.find_by_id(id) is .Some(link) {
+                s.settings_dialog = .Some(ConfirmDialog {
+                    title: "Delete quicklink?"
+                    message: "Delete “${link.name}” and its launcher shortcuts? This cannot be undone."
+                    confirm_label: "Delete"
+                    kind: ConfirmTarget.DeleteQuicklink { id }
+                })
+            }
+            false
+        }
+        Msg.EditSettingsSnippet { id } => { begin_settings_editor(mut s, SettingsTab.Snippets, id); false }
+        Msg.EditSettingsQuicklink { id } => { begin_settings_editor(mut s, SettingsTab.Quicklinks, id); false }
+        Msg.OpenSettingsWin { tab } => {
+            s.show_settings_window = true
+            s.settings_query = ""
+            s.settings_tab = tab
+            s.bring_forward = .Some(WinId.Settings)
+            suspend_palette(mut s)
+            false
+        }
+        Msg.CloseSettingsWin => { s.show_settings_window = false; s.settings_editor = false; s.settings_dialog = .None; s.settings_feedback = ""; false }
+        Msg.SelectSettingsTab { tab } => { s.settings_tab = tab; s.settings_query = ""; s.settings_feedback = ""; false }
+        Msg.SearchSettings { text } => {
+            s.settings_query = move text
+            let tabs = matching_settings(s.settings_query)
+            if !tabs.is_empty() && !s.settings_query.trim().is_empty() { s.settings_tab = tabs[0u64] }
+            s.settings_feedback = ""
+            false
+        }
+        Msg.MoveSettingsTab { down } => {
+            let tabs = matching_settings(s.settings_query)
+            for i in 0u64..tabs.len() {
+                if tabs[i] == s.settings_tab {
+                    let offset = if down { 1u64 } else { tabs.len() - 1u64 }
+                    s.settings_tab = tabs[(i + offset) % tabs.len()]
+                    s.settings_feedback = ""
+                    break
+                }
+            }
+            false
+        }
+        Msg.SidebarQuery { win, text } => {
+            let list = DocumentList { query: text, cursor: .Some(0u64), scroll: true }
+            if win == WinId.Notes { s.note_list = move list }
+            else if win == WinId.AiChat { s.chat_list = move list }
+            false
+        }
+        Msg.MoveSidebar { win, down } => {
+            let rows = document_rows(s, win)
+            if rows.is_empty() { return false }
+            let current = document_cursor(s, win, rows.view_of()) ?? 0u64
+            let next = (current + if down { 1u64 } else { rows.len() - 1u64 }) % rows.len()
+            if win == WinId.Notes { s.note_list.cursor = .Some(next); s.note_list.scroll = true }
+            else if win == WinId.AiChat { s.chat_list.cursor = .Some(next); s.chat_list.scroll = true }
+            false
+        }
+        Msg.CopyChatMessage { id, index } => {
+            if s.ai_chats.active_id == .Some(id) && s.ai_chats.conversation_view(id) is .Some(conv)
+                && index < conv.messages.len() {
+                s.pending_actions.push(OsAction.CopyToPasteboard { text: conv.messages[index].content.clone() })
+            }
+            false
+        }
+        Msg.OpenNotesWin => {
+            s.note_list = DocumentList { scroll: true }
+            s.show_notes_window = true
+            s.bring_forward = .Some(WinId.Notes)
+            suspend_palette(mut s)
+            false
+        }
+        Msg.CloseNotesWin => { s.show_notes_window = false; s.notes_dialog = .None; false }
+        Msg.NotesWinSelect { id } => {
+            if s.notes.note_view(id).is_some() {
+                s.note_list = DocumentList { scroll: true }
+                s.active_note_id = .Some(id)
+            }
+            false
+        }
         Msg.NotesWinNew => {
-            let nid = s.notes.create("# New Note\n", 0u64)
+            s.note_list = DocumentList { scroll: true }
+            let nid = s.notes.create("", 0u64)
             s.active_note_id = .Some(nid)
             s.pending_actions.push(OsAction.SaveNotes)
             false
@@ -2170,21 +2730,53 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             false
         }
         Msg.NotesWinDelete { id } => {
-            let _ = s.notes.delete(id)
-            s.active_note_id = if s.notes.notes.is_empty() { .None } else { .Some(s.notes.notes[0u64].id) }
-            s.pending_actions.push(OsAction.SaveNotes)
+            if s.notes.find_by_id(id) is .Some(doc) {
+                s.notes_dialog = .Some(ConfirmDialog {
+                    title: "Delete note?"
+                    message: "Permanently delete “${core.derive_note_title(doc.body)}”?"
+                    confirm_label: "Delete"
+                    kind: ConfirmTarget.DeleteNote { id }
+                })
+            }
             false
         }
-        Msg.OpenAiChatWin => { s.show_ai_window = true; false }
-        Msg.CloseAiChatWin => { s.show_ai_window = false; false }
-        Msg.AiChatSelect { id } => { s.ai_chats.active_id = .Some(id); false }
+        Msg.OpenAiChatWin => {
+            if s.settings.ai_config.enabled {
+                s.show_ai_window = true
+                s.chat_list = DocumentList { scroll: true }
+                s.bring_forward = .Some(WinId.AiChat)
+                s.chat_scroll = true
+                suspend_palette(mut s)
+            }
+            false
+        }
+        Msg.CloseAiChatWin => { s.show_ai_window = false; s.chat_dialog = .None; false }
+        Msg.AiChatSelect { id } => {
+            if s.ai_chats.conversation_view(id).is_none() { return false }
+            if s.ai_chats.active_id != .Some(id) {
+                keep_chat_draft(mut s)
+                s.ai_chats.active_id = .Some(id)
+                restore_chat_draft(mut s)
+            }
+            s.chat_list = DocumentList { scroll: true }
+            s.chat_scroll = true
+            false
+        }
+        Msg.RetryChat => {
+            if s.chat_failure == s.ai_chats.active_id && s.chat_failure is .Some(id) { queue_chat(mut s, id) }
+            false
+        }
         Msg.AiChatNew => {
+            if s.ai_chats.active_id.is_some() { keep_chat_draft(mut s) }
+            s.chat_list = DocumentList { scroll: true }
+            s.chat_scroll = true
             let _ = s.ai_chats.start_conversation("New Chat", s.settings.ai_config.model, 0u64)
             s.pending_actions.push(OsAction.SaveAiChats)
             false
         }
         Msg.AiChatInputChanged { text } => { s.ai_chat_input = text; false }
         Msg.AiChatSend => {
+            if !s.settings.ai_config.enabled || s.chat_running.is_some() { return false }
             let prompt = s.ai_chat_input.trim()
             if prompt.is_empty() {
                 return false
@@ -2193,15 +2785,50 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
                 .Some(id) => id
                 .None => s.ai_chats.start_conversation("New Chat", s.settings.ai_config.model, 0u64)
             }
+            s.chat_list = DocumentList { scroll: true }
             s.ai_chats.append_message(cid, core.ChatRole.User, prompt, 0u64)
             s.ai_chat_input = ""
-            s.pending_actions.push(OsAction.SendAiChat { conv_id: cid, prompt: move prompt })
+            queue_chat(mut s, cid)
             s.pending_actions.push(OsAction.SaveAiChats)
             false
         }
         Msg.AiChatDelete { id } => {
-            s.ai_chats.delete_conversation(id)
-            s.pending_actions.push(OsAction.SaveAiChats)
+            s.chat_dialog = .Some(ConfirmDialog {
+                title: "Delete conversation?"
+                message: "The entire conversation will be removed from this Mac."
+                confirm_label: "Delete"
+                kind: ConfirmTarget.DeleteConversation { id }
+            })
+            false
+        }
+        Msg.TogglePreference { picker, owner } => {
+            s.settings_picker_owner = owner
+            s.settings_picker = if s.settings_picker == picker { PreferencePicker.None } else { picker }
+            s.settings_feedback = ""
+            false
+        }
+        Msg.SetEscapeBehavior { behavior } => {
+            s.settings.escape_behavior = behavior
+            s.pending_actions.push(OsAction.SaveSettings)
+            false
+        }
+        Msg.SetClipboardLimit { limit } => {
+            if limit == 0u64 || limit == s.clipboard.max_items { return false }
+            let pins = 0u64
+            for item in s.clipboard.items { if item.pinned { pins += 1u64 } }
+            let keep = std.num.max(limit, pins)
+            if keep < s.clipboard.items.len() {
+                let removed = s.clipboard.items.len() - keep
+                let what = if removed == 1u64 { "entry" } else { "entries" }
+                s.settings_dialog = .Some(ConfirmDialog {
+                    title: "Reduce clipboard history?"
+                    message: "This removes ${removed} older unpinned ${what}. Pinned entries will be kept."
+                    confirm_label: "Reduce History"
+                    kind: ConfirmTarget.LimitClips { limit }
+                })
+            } else {
+                perform_confirmed(mut s, ConfirmTarget.LimitClips { limit })
+            }
             false
         }
         Msg.SetAppearance { mode } => {
@@ -2210,9 +2837,24 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             false
         }
         Msg.SetHotkey { hotkey } => {
+            if core.reserved_hotkey(core.parse_hotkey(hotkey)) is .Some(reason) {
+                s.settings_feedback = move reason
+                return false
+            }
+            for hk in s.settings.app_hotkeys {
+                if core.parse_hotkey(hk.shortcut) == core.parse_hotkey(hotkey) {
+                    s.settings_feedback = "This shortcut already opens ${hk.name}."
+                    return false
+                }
+            }
+            s.settings_feedback = ""
             s.settings.hotkey = hotkey
             s.pending_actions.push(OsAction.SaveSettings)
             s.palette.status_message = "Global hotkey set to ${s.settings.hotkey}"
+            false
+        }
+        Msg.OpenInputMonitoring => {
+            s.pending_actions.push(OsAction.OpenTarget { target: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent" })
             false
         }
         Msg.SetHyperKey { source } => {
@@ -2235,8 +2877,50 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             s.pending_actions.push(OsAction.SaveSettings)
             false
         }
+        Msg.ToggleClipboardCapture => {
+            s.settings.clipboard_enabled = !s.settings.clipboard_enabled
+            s.pending_actions.push(OsAction.ResetPasteboard)
+            s.pending_actions.push(OsAction.SaveSettings)
+            false
+        }
+        Msg.ExcludedAppChanged { text } => { s.excluded_app_draft = text; false }
+        Msg.ExcludeClipboardApp => {
+            let name = s.excluded_app_draft.trim()
+            if name.is_empty() { return false }
+            for app in s.settings.clipboard_excluded_apps {
+                if core.ascii_fold(app) == core.ascii_fold(name) {
+                    s.settings_feedback = "Already excluded"
+                    return false
+                }
+            }
+            s.settings.clipboard_excluded_apps.push(move name)
+            s.excluded_app_draft = ""
+            s.settings_feedback = ""
+            s.pending_actions.push(OsAction.SaveSettings)
+            false
+        }
+        Msg.AllowClipboardApp { name } => {
+            let apps = std.mem.take(mut s.settings.clipboard_excluded_apps)
+            for app in move apps {
+                if app != name { s.settings.clipboard_excluded_apps.push(move app) }
+            }
+            s.pending_actions.push(OsAction.SaveSettings)
+            false
+        }
         Msg.ToggleAutoPaste => {
             s.settings.auto_paste = !s.settings.auto_paste
+            s.pending_actions.push(OsAction.SaveSettings)
+            false
+        }
+        Msg.SetDockIcon { visible } => {
+            s.settings.show_dock_icon = visible
+            s.settings_feedback = ""
+            s.pending_actions.push(OsAction.SaveSettings)
+            false
+        }
+        Msg.SetMenuBarIcon { visible } => {
+            s.settings.show_menu_bar_icon = visible
+            s.settings_feedback = ""
             s.pending_actions.push(OsAction.SaveSettings)
             false
         }
@@ -2257,6 +2941,7 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         }
         Msg.ToggleFileSearch => {
             s.settings.file_search_enabled = !s.settings.file_search_enabled
+            reset_index(mut s)
             s.pending_actions.push(OsAction.SaveSettings)
             false
         }
@@ -2271,6 +2956,9 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             false
         }
         Msg.SetAiProvider { provider } => {
+            if provider == s.settings.ai_config.provider { return false }
+            s.ai_key_in_env = false
+            s.ai_key_in_keychain = false
             s.settings.ai_config.provider = provider
             s.settings.ai_config.base_url = core.ai_default_base_url(provider)
             s.settings.ai_config.model = core.ai_default_model(provider)
@@ -2286,28 +2974,49 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         }
         Msg.SetAiBaseUrl { text } => {
             s.settings.ai_config.base_url = text
+            s.ai_key_status_msg = ""
+            s.pending_actions.push(OsAction.LoadAiApiKeyFromKeychain)
             s.pending_actions.push(OsAction.SaveSettings)
             false
         }
-        Msg.SetAiApiKey { text } => {
-            s.ai_api_key = text
-            s.ai_key_status_msg = ""
+        Msg.SetAiEnabled { enabled } => {
+            s.settings.ai_config.enabled = enabled
+            if !enabled {
+                cancel_job(mut s, JobKind.Quick)
+                cancel_job(mut s, JobKind.Chat)
+                if s.palette.mode == core.PaletteMode.QuickAI { s.palette.return_to_launcher() }
+                s.show_ai_window = false
+                s.chat_dialog = .None
+            }
+            s.pending_actions.push(OsAction.SaveSettings)
             false
         }
-        Msg.SaveAiApiKey => {
-            s.pending_actions.push(OsAction.SaveAiApiKeyToKeychain)
+        Msg.EditAiApiKey => {
+            if s.settings.ai_config.provider != core.AiProviderKind.Ollama {
+                s.ai_key_status_msg = ""
+                s.pending_actions.push(OsAction.PromptAiApiKey)
+            }
             false
         }
         Msg.ClearAiApiKey => {
-            s.ai_api_key = ""
-            s.ai_key_in_keychain = false
-            s.pending_actions.push(OsAction.ClearAiApiKeyFromKeychain)
+            if s.ai_key_in_keychain {
+                let provider = s.settings.ai_config.provider
+                s.settings_dialog = .Some(ConfirmDialog {
+                    title: "Remove API key?"
+                    message: "Remove the ${core.ai_provider_label(provider)} key from macOS Keychain?"
+                    confirm_label: "Remove Key"
+                    kind: ConfirmTarget.RemoveApiKey { account: credential_account(s.settings.ai_config) }
+                })
+            }
             false
         }
         Msg.ResetLearnedRanking => {
-            s.usage = Map.new()
-            s.pending_actions.push(OsAction.SaveUsage)
-            s.palette.status_message = "Reset learned ranking"
+            s.settings_dialog = .Some(ConfirmDialog {
+                title: "Reset learned ranking?"
+                message: "This clears launch counts. Favorites, aliases, and shortcuts stay in place."
+                confirm_label: "Reset Ranking"
+                kind: ConfirmTarget.ResetRanking
+            })
             false
         }
         Msg.UnhideEntry { id } => {
@@ -2323,14 +3032,25 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         Msg.AliasDraftId { text } => { s.alias_draft_id = text; false }
         Msg.AliasDraftText { text } => { s.alias_draft_text = text; false }
         Msg.SaveAliasDraft => {
-            let id = s.alias_draft_id.trim()
+            let query = s.alias_draft_id.trim()
             let alias = s.alias_draft_text.trim()
-            if !id.is_empty() && !alias.is_empty() {
-                s.settings.set_alias(id, alias)
-                s.alias_draft_id = ""
-                s.alias_draft_text = ""
-                s.pending_actions.push(OsAction.SaveSettings)
+            let .Some(e) = binding_target(s, query) else {
+                s.settings_feedback = "Enter an exact app or command name."
+                return false
             }
+            if alias.is_empty() {
+                s.settings_feedback = "Enter an alias."
+                return false
+            }
+            if alias_error(s, e.id, alias) is .Some(error) {
+                s.settings_feedback = move error
+                return false
+            }
+            s.settings.set_alias(e.id, alias)
+            s.alias_draft_id = ""
+            s.alias_draft_text = ""
+            s.settings_feedback = "Saved alias for ${e.name}"
+            s.pending_actions.push(OsAction.SaveSettings)
             false
         }
         Msg.RemoveAlias { id } => {
@@ -2342,48 +3062,29 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
         Msg.AppHotkeyDraftKey { text } => { s.app_hk_draft_key = text; false }
         Msg.SaveAppHotkeyDraft => {
             let query = s.app_hk_draft_target.trim()
-            let key_raw = s.app_hk_draft_key.trim()
-            if !query.is_empty() && !key_raw.is_empty() {
-                let all = all_launcher_entries(s)
-                let matched: Option<core.AppEntry> = .None
-                for e in all {
-                    if e.id == query || core.ascii_fold(e.name) == core.ascii_fold(query) {
-                        matched = .Some(clone_app_entry(e))
-                        break
-                    }
+            let key = s.app_hk_draft_key.trim()
+            let hotkey = if binding_target(s, query) is .Some(e) {
+                core.AppHotkey {
+                    entry_id: e.id
+                    name: e.name
+                    target: if e.kind == core.EntryKind.Application { e.target } else { "" }
+                    shortcut: key
                 }
-                if matched.is_none() {
-                    for e in all {
-                        if core.fuzzy_match(query, e.name).is_some() {
-                            matched = .Some(clone_app_entry(e))
-                            break
-                        }
-                    }
-                }
-                let ok = if matched is .Some(e) {
-                    s.settings.set_app_hotkey(core.AppHotkey {
-                        entry_id: e.id
-                        name: e.name
-                        target: e.target
-                        shortcut: key_raw
-                    })
-                } else {
-                    s.settings.set_app_hotkey(core.AppHotkey {
-                        entry_id: "custom:${query}"
-                        name: query.clone()
-                        target: query
-                        shortcut: key_raw
-                    })
-                }
-                if ok {
-                    s.app_hk_draft_target = ""
-                    s.app_hk_draft_key = "Hyper+"
-                    s.pending_actions.push(OsAction.SaveSettings)
-                    s.palette.status_message = "Assigned global hotkey"
-                } else {
-                    s.palette.status_message = "Use a single key (e.g. S) or Hyper+S"
-                }
+            } else if core.detect_destination(query, s.home_dir) is .Some(dest) {
+                core.AppHotkey { entry_id: "custom:${query}", name: query, target: destination_target(move dest), shortcut: key }
+            } else {
+                s.settings_feedback = "Enter an exact app or command name, a path, or a URL."
+                return false
             }
+            if s.settings.hotkey_error(hotkey.entry_id, hotkey.shortcut) is .Some(error) {
+                s.settings_feedback = move error
+                return false
+            }
+            s.settings_feedback = "Assigned hotkey to ${hotkey.name}"
+            let _ = s.settings.set_app_hotkey(move hotkey)
+            s.app_hk_draft_target = ""
+            s.app_hk_draft_key = ""
+            s.pending_actions.push(OsAction.SaveSettings)
             false
         }
         Msg.QuickBindAppHotkey { entry_id, name, target, shortcut } => {
@@ -2403,46 +3104,11 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             s.pending_actions.push(OsAction.SaveSettings)
             false
         }
-        Msg.LayoutDraftName { text } => { s.layout_draft_name = text; false }
-        Msg.LayoutDraftApp1 { text } => { s.layout_draft_app1 = text; false }
-        Msg.LayoutDraftApp2 { text } => { s.layout_draft_app2 = text; false }
-        Msg.AddSplitLayout => {
-            let name = s.layout_draft_name.trim()
-            let a1 = s.layout_draft_app1.trim()
-            let a2 = s.layout_draft_app2.trim()
-            if !name.is_empty() && !a1.is_empty() {
-                let slots: Vec<core.LayoutSlot> = [
-                    core.LayoutSlot { app_name: move a1, command: core.WindowCommandID.LeftHalf }
-                ]
-                if !a2.is_empty() {
-                    slots.push(core.LayoutSlot { app_name: move a2, command: core.WindowCommandID.RightHalf })
-                }
-                let _ = s.layouts.add(name, move slots)
-                s.layout_draft_name = ""
-                s.pending_actions.push(OsAction.SaveLayouts)
-            }
-            false
-        }
-        Msg.AddFocusRoom => {
-            let name = s.layout_draft_name.trim()
-            let a1 = s.layout_draft_app1.trim()
-            let a2 = s.layout_draft_app2.trim()
-            if !name.is_empty() && !a1.is_empty() {
-                let slots: Vec<core.LayoutSlot> = [
-                    core.LayoutSlot {
-                        app_name: move a1
-                        command: if a2.is_empty() { core.WindowCommandID.Maximize } else { core.WindowCommandID.LeftHalf }
-                    }
-                ]
-                if !a2.is_empty() {
-                    slots.push(core.LayoutSlot { app_name: move a2, command: core.WindowCommandID.RightHalf })
-                }
-                let _ = s.rooms.add(name, move slots)
-                s.layout_draft_name = ""
-                s.pending_actions.push(OsAction.SaveRooms)
-            }
-            false
-        }
+        Msg.LayoutDraftName { text } => { s.layout_feedback = ""; s.layout_draft_name = text; false }
+        Msg.LayoutDraftApp1 { text } => { s.layout_feedback = ""; s.layout_draft_app1 = text; false }
+        Msg.LayoutDraftApp2 { text } => { s.layout_feedback = ""; s.layout_draft_app2 = text; false }
+        Msg.AddSplitLayout => { save_arrangement(mut s, false); false }
+        Msg.AddFocusRoom => { save_arrangement(mut s, true); false }
         Msg.ApplyLayout { id } => {
             if s.layouts.find_by_id(id) is .Some(layout) {
                 s.pending_actions.push(OsAction.ApplyWindowLayout { layout: move layout })
@@ -2450,38 +3116,55 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             false
         }
         Msg.DeleteLayout { id } => {
-            let _ = s.layouts.delete(id)
-            s.pending_actions.push(OsAction.SaveLayouts)
+            if s.layouts.find_by_id(id) is .Some(layout) {
+                s.settings_dialog = .Some(ConfirmDialog {
+                    title: "Delete “${layout.name}”?"
+                    message: "This removes the saved layout. Open windows will stay where they are."
+                    confirm_label: "Delete Layout"
+                    kind: ConfirmTarget.DeleteLayout { id }
+                })
+            }
             false
         }
         Msg.EnterRoom { id } => {
-            if s.rooms.enter(id) is .Some(room) {
+            if s.rooms.find_by_id(id) is .Some(room) {
                 s.pending_actions.push(OsAction.EnterWindowRoom { room: move room })
-                s.pending_actions.push(OsAction.SaveRooms)
             }
             false
         }
         Msg.DeleteRoom { id } => {
-            let _ = s.rooms.delete(id)
-            s.pending_actions.push(OsAction.SaveRooms)
+            if s.rooms.find_by_id(id) is .Some(room) {
+                s.settings_dialog = .Some(ConfirmDialog {
+                    title: "Delete “${room.name}”?"
+                    message: "This removes the saved room. Open apps will stay open."
+                    confirm_label: "Delete Room"
+                    kind: ConfirmTarget.DeleteRoom { id }
+                })
+            }
             false
         }
+        Msg.RefreshApplications => { request_apps(mut s); false }
+        Msg.CheckIndex => false
         Msg.ReindexFilesNow => {
-            s.pending_actions.push(OsAction.ReindexFiles)
+            request_index(mut s)
             false
         }
         Msg.WarmBackgroundData => {
             if !s.background_warmed {
                 s.background_warmed = true
+                request_index(mut s)
                 s.pending_actions.push(OsAction.WarmBackgroundData)
             }
             false
         }
         Msg.PaletteWindowChanged { focused } => {
             if focused {
-                s.palette_was_focused = true
-            } else if s.palette_was_focused && s.palette_visible && s.settings.hide_on_blur && s.confirm_dialog.is_none() {
-                dismiss_palette(mut s)
+                // The palette can remain visible while the user switches destination apps.
+                s.needs_target_capture = true
+                s.palette_focus = .Some(true)
+            } else if s.palette_focus == .Some(true) && s.palette_visible {
+                s.palette_focus = .Some(false)
+                if s.settings.hide_on_blur && s.confirm_dialog.is_none() { suspend_palette(mut s) }
             }
             false
         }
@@ -2493,6 +3176,7 @@ priv fn update_state_inner(mut s: BloodcastApp, move msg: Msg) -> bool {
             s.pending_actions.push(OsAction.PollMacHost)
             false
         }
+        Msg.FocusEditorControl { id: _ } => false
         Msg.FocusSearch => {
             s.needs_focus_search = true
             false

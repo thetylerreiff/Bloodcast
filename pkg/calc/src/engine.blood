@@ -62,6 +62,8 @@ priv fn tokenize(input: str) -> Option<Vec<Token>> {
     let tokens: Vec<Token> = []
     let n = input.len()
     let i: u64 = 0
+    let depth: u64 = 0
+    let call_depth: u64 = 0
     while i < n {
         let b = input.byte(i)
         if is_space(b) {
@@ -104,11 +106,21 @@ priv fn tokenize(input: str) -> Option<Vec<Token>> {
             continue
         }
         if b == '(' {
+            depth += 1u64
+            // Reserve commas for arguments throughout a function call, even in max(1,234).
+            if call_depth == 0u64 && !tokens.is_empty()
+                && tokens[tokens.len() - 1u64] is Token.Word { text }
+                && text != "of" && text != "off" {
+                call_depth = depth
+            }
             tokens.push(Token.LParen)
             i += 1u64
             continue
         }
         if b == ')' {
+            if depth == 0u64 { return .None }
+            if depth == call_depth { call_depth = 0u64 }
+            depth -= 1u64
             tokens.push(Token.RParen)
             i += 1u64
             continue
@@ -168,11 +180,26 @@ priv fn tokenize(input: str) -> Option<Vec<Token>> {
         if is_ascii_digit(b) || (b == '.' && i + 1u64 < n && is_ascii_digit(input.byte(i + 1u64))) {
             let buf = std.bytes.Bytes.new()
             let saw_dot = false
+            let start = i
             while i < n {
                 let ch = input.byte(i)
                 if is_ascii_digit(ch) {
                     buf.push_byte(ch)
                     i += 1u64
+                } else if ch == ',' && !saw_dot && call_depth == 0u64 {
+                    // Require one to three leading digits and exactly three per group.
+                    if i - start > 3u64 || i - start != buf.len() { return .None }
+                    while i < n && input.byte(i) == ',' {
+                        i += 1u64
+                        if i + 3u64 > n { return .None }
+                        for _ in 0u64..3u64 {
+                            let digit = input.byte(i)
+                            if !is_ascii_digit(digit) { return .None }
+                            buf.push_byte(digit)
+                            i += 1u64
+                        }
+                    }
+                    if i < n && (is_ascii_digit(input.byte(i)) || input.byte(i) == '_') { return .None }
                 } else if ch == '_' {
                     i += 1u64
                 } else if ch == '.' && !saw_dot {
@@ -235,7 +262,26 @@ priv fn tokenize(input: str) -> Option<Vec<Token>> {
                 }
             }
             let word_view: view str = input[start..i]
-            tokens.push(Token.Word { text: ascii_lower(word_view.to_owned()) })
+            let word = ascii_lower(word_view.to_owned())
+            // Keep numbered names together without swallowing the operand in `20%of80`.
+            if word == "log" || word == "atan" || word == "base" {
+                let suffix = i
+                while i < n && is_ascii_digit(input.byte(i)) { i += 1u64 }
+                word.push(input[suffix..i])
+            }
+            tokens.push(Token.Word { text: move word })
+            continue
+        }
+        // Accept the same temperature symbols that measurement cards copy.
+        let rest: view str = input[i..n]
+        if rest.starts_with("°C") || rest.starts_with("°c") {
+            tokens.push(Token.Word { text: "c" })
+            i += "°C".len()
+            continue
+        }
+        if rest.starts_with("°F") || rest.starts_with("°f") {
+            tokens.push(Token.Word { text: "f" })
+            i += "°F".len()
             continue
         }
         // Unrecognized symbol (likely not a calculator expression)
@@ -271,58 +317,54 @@ priv struct Parser {
     failed: bool
 }
 
-priv fn peek(p: Parser, tokens: [Token]) -> Option<view Token> {
-    if p.pos < tokens.len() {
-        .Some(tokens[p.pos])
-    } else {
-        .None
-    }
-}
-
 priv fn parse_expr(mut p: Parser, tokens: [Token]) -> f64 {
-    let lhs = parse_term(mut p, tokens)
+    let lhs = parse_term(mut p, tokens, 1.0)
     while !p.failed && p.pos < tokens.len() {
-        match tokens[p.pos] {
-            Token.Plus => {
-                p.pos += 1u64
-                let rhs = parse_term(mut p, tokens)
-                // Support `100 + 15%` -> 115
-                if !p.failed && p.pos < tokens.len() && tokens[p.pos] is Token.Percent {
-                    p.pos += 1u64
-                    lhs = lhs + lhs * (rhs / 100.0)
-                } else {
-                    lhs = lhs + rhs
-                }
-            }
-            Token.Minus => {
-                p.pos += 1u64
-                let rhs = parse_term(mut p, tokens)
-                // Support `200 - 10%` -> 180
-                if !p.failed && p.pos < tokens.len() && tokens[p.pos] is Token.Percent {
-                    p.pos += 1u64
-                    lhs = lhs - lhs * (rhs / 100.0)
-                } else {
-                    lhs = lhs - rhs
-                }
-            }
+        let subtract = match tokens[p.pos] {
+            Token.Plus => false
+            Token.Minus => true
             _ => break
         }
+        p.pos += 1u64
+        let rhs = parse_term(mut p, tokens, lhs)
+        lhs = if subtract { lhs - rhs } else { lhs + rhs }
     }
     lhs
 }
 
-priv fn parse_term(mut p: Parser, tokens: [Token]) -> f64 {
-    let lhs = parse_power(mut p, tokens)
+// A standalone additive percentage is relative to the running total (80 + 10%).
+// In products and quotients it is a fraction (80 / 20%). Leave binary % to parse_term.
+priv fn parse_factor(mut p: Parser, tokens: [Token], percent_base: f64) -> f64 {
+    let value = parse_power(mut p, tokens)
+    if p.failed || p.pos >= tokens.len() || !(tokens[p.pos] is Token.Percent) {
+        return value
+    }
+    let next = p.pos + 1u64
+    if next < tokens.len() {
+        match tokens[next] {
+            Token.Star | Token.Slash => {
+                p.pos = next
+                return value / 100.0
+            }
+            Token.Plus | Token.Minus | Token.RParen | Token.Comma => ()
+            _ => return value
+        }
+    }
+    p.pos = next
+    percent_base * (value / 100.0)
+}
+
+priv fn parse_term(mut p: Parser, tokens: [Token], percent_base: f64) -> f64 {
+    let lhs = parse_factor(mut p, tokens, percent_base)
     while !p.failed && p.pos < tokens.len() {
         match tokens[p.pos] {
             Token.Star => {
                 p.pos += 1u64
-                let rhs = parse_power(mut p, tokens)
-                lhs = lhs * rhs
+                lhs = lhs * parse_factor(mut p, tokens, 1.0)
             }
             Token.Slash => {
                 p.pos += 1u64
-                let rhs = parse_power(mut p, tokens)
+                let rhs = parse_factor(mut p, tokens, 1.0)
                 if rhs == 0.0 {
                     p.failed = true
                     return 0.0
@@ -330,38 +372,24 @@ priv fn parse_term(mut p: Parser, tokens: [Token]) -> f64 {
                 lhs = lhs / rhs
             }
             Token.Percent => {
-                // `20% of 150`
-                if p.pos + 1u64 < tokens.len() {
-                    if tokens[p.pos + 1u64] is Token.Word { text } && text == "of" {
-                        p.pos += 2u64
-                        let rhs = parse_power(mut p, tokens)
-                        lhs = (lhs / 100.0) * rhs
-                        continue
-                    }
+                p.pos += 1u64
+                if p.pos < tokens.len() && tokens[p.pos] is Token.Word { text } && (text == "of" || text == "off") {
+                    p.pos += 1u64
+                    let rhs = parse_factor(mut p, tokens, 1.0)
+                    let portion = (lhs / 100.0) * rhs
+                    lhs = if text == "off" { rhs - portion } else { portion }
+                    continue
                 }
-                // Modulo if followed by a number/paren/word, else trailing percent handled above
-                if p.pos + 1u64 < tokens.len() {
-                    let next_starts_val = match tokens[p.pos + 1u64] {
-                        Token.Num { .. } | Token.RadixInt { .. } | Token.LParen | Token.Word { .. } => true
-                        _ => false
-                    }
-                    if next_starts_val {
-                        p.pos += 1u64
-                        let rhs = parse_power(mut p, tokens)
-                        if rhs == 0.0 {
-                            p.failed = true
-                            return 0.0
-                        }
-                        lhs = lhs - std.f64.trunc(lhs / rhs) * rhs
-                        continue
-                    }
+                let rhs = parse_power(mut p, tokens)
+                if rhs == 0.0 {
+                    p.failed = true
+                    return 0.0
                 }
-                break
+                lhs = lhs - std.f64.trunc(lhs / rhs) * rhs
             }
             // Implicit multiplication: `2(3 + 4)` or `2pi`
             Token.LParen | Token.Word { .. } => {
-                let rhs = parse_power(mut p, tokens)
-                lhs = lhs * rhs
+                lhs = lhs * parse_factor(mut p, tokens, 1.0)
             }
             _ => break
         }
@@ -370,31 +398,23 @@ priv fn parse_term(mut p: Parser, tokens: [Token]) -> f64 {
 }
 
 priv fn parse_power(mut p: Parser, tokens: [Token]) -> f64 {
-    let base = parse_unary(mut p, tokens)
+    // Apply a leading sign after exponentiation: -2^2 = -(2^2), 2^-2 = 2^(-2).
+    let negative = false
+    while p.pos < tokens.len() {
+        match tokens[p.pos] {
+            Token.Plus => ()
+            Token.Minus => negative = !negative
+            _ => break
+        }
+        p.pos += 1u64
+    }
+    let base = parse_primary(mut p, tokens)
     if !p.failed && p.pos < tokens.len() && tokens[p.pos] is Token.Caret {
         p.pos += 1u64
         let exp = parse_power(mut p, tokens)
-        return std.f64.pow(base, exp)
+        base = std.f64.pow(base, exp)
     }
-    base
-}
-
-priv fn parse_unary(mut p: Parser, tokens: [Token]) -> f64 {
-    if p.pos >= tokens.len() {
-        p.failed = true
-        return 0.0
-    }
-    match tokens[p.pos] {
-        Token.Plus => {
-            p.pos += 1u64
-            parse_unary(mut p, tokens)
-        }
-        Token.Minus => {
-            p.pos += 1u64
-            0.0 - parse_unary(mut p, tokens)
-        }
-        _ => parse_primary(mut p, tokens)
-    }
+    if negative { 0.0 - base } else { base }
 }
 
 priv fn eval_func1(name: str, x: f64) -> Option<f64> {

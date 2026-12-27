@@ -24,6 +24,7 @@ pub struct ExpansionResult {
     pub text: str
     pub cursor_offset_from_end: Option<u64>
     pub missing_arguments: Vec<str>
+    pub clipboard_offsets: Vec<u64>
 }
 
 /// Expand dynamic snippet template placeholders:
@@ -35,9 +36,57 @@ pub fn expand_template(
     user_args: Map<str, str>,
     percent_encode_values: bool,
 ) -> ExpansionResult {
+    expand_values(template, ctx, user_args, percent_encode_values, ExpansionMode.Full)
+}
+
+@derive(Eq)
+pub struct TemplateArgument {
+    pub name: str
+    pub value: str
+}
+
+pub fn argument_map(values: [TemplateArgument]) -> Map<str, str> {
+    let args: Map<str, str> = Map.new()
+    for item in values { args.insert(item.name.clone(), item.value.clone()) }
+    args
+}
+
+priv fn empty_expansion() -> ExpansionContext {
+    ExpansionContext { clipboard_history: [], selection: "", date_iso: "", time_hms: "", uuid_value: "" }
+}
+
+/// Parse placeholders with the same rules used for substitution. Repeated names share one prompt.
+pub fn argument_names(template: str) -> Vec<str> {
+    let empty: Map<str, str> = Map.new()
+    let result = expand_values(template, empty_expansion(), empty, false, ExpansionMode.Arguments)
+    result.missing_arguments
+}
+
+@derive(Copy, Eq)
+priv enum ExpansionMode { Full, Arguments, Preview }
+
+/// Previews leave clipboard markers visible. They never fetch or reveal clipboard text.
+pub fn preview_snippet(template: str, ctx: ExpansionContext) -> ExpansionResult {
+    let args: Map<str, str> = Map.new()
+    expand_values(template, ctx, args, false, ExpansionMode.Preview)
+}
+
+pub fn snippet_clipboard_offsets(template: str) -> Vec<u64> {
+    if !template.contains("clipboard") { return [] }
+    preview_snippet(template, empty_expansion()).clipboard_offsets
+}
+
+priv fn expand_values(
+    template: str,
+    ctx: ExpansionContext,
+    user_args: Map<str, str>,
+    percent_encode_values: bool,
+    mode: ExpansionMode,
+) -> ExpansionResult {
     let out = std.bytes.Bytes.with_capacity(template.len())
     let cursor_at: Option<u64> = .None
     let missing: Vec<str> = []
+    let offsets: Vec<u64> = []
     let n = template.len()
     let i: u64 = 0
     while i < n {
@@ -50,6 +99,12 @@ pub fn expand_template(
             if close is .Some(end_idx) {
                 let inner_view: view str = template[(i + 1u64)..end_idx]
                 let inner = inner_view.trim()
+                let argument = inner == "query" || inner == "argument" || inner.starts_with("argument:")
+                if mode == ExpansionMode.Arguments && !argument {
+                    out.push_byte(template.byte(i))
+                    i += 1u64
+                    continue
+                }
                 if inner == "cursor" {
                     if cursor_at.is_none() {
                         cursor_at = .Some(out.len())
@@ -57,22 +112,21 @@ pub fn expand_template(
                     i = end_idx + 1u64
                     continue
                 }
-                if inner == "clipboard" {
-                    if !ctx.clipboard_history.is_empty() {
-                        push_expanded(mut out, ctx.clipboard_history[0u64], percent_encode_values)
+                if inner == "clipboard" || inner.starts_with("clipboard:") {
+                    let offset = if inner == "clipboard" { 0u64 } else {
+                        let rest: view str = inner[10u64..inner.len()]
+                        try { std.num.parse_u64(rest.trim())? } catch {
+                            std.Malformed { .. } | std.Overflow => {
+                                out.push_str(template[i..(end_idx + 1u64)])
+                                i = end_idx + 1u64
+                                continue
+                            }
+                        }
                     }
-                    i = end_idx + 1u64
-                    continue
-                }
-                if inner.starts_with("clipboard:") {
-                    let rest: view str = inner[10u64..inner.len()]
-                    let offset = try {
-                        std.num.parse_u64(rest.trim())?
-                    } catch {
-                        std.Malformed { .. } => 0u64
-                        std.Overflow => 0u64
-                    }
-                    if offset < ctx.clipboard_history.len() {
+                    if mode == ExpansionMode.Preview {
+                        out.push_str(template[i..(end_idx + 1u64)])
+                        if !offsets.contains(offset) { offsets.push(offset) }
+                    } else if offset < ctx.clipboard_history.len() {
                         push_expanded(mut out, ctx.clipboard_history[offset], percent_encode_values)
                     }
                     i = end_idx + 1u64
@@ -98,14 +152,14 @@ pub fn expand_template(
                     i = end_idx + 1u64
                     continue
                 }
-                if inner == "query" || inner == "argument" || inner.starts_with("argument:") {
+                if argument {
                     let arg_name = if inner == "query" {
                         "query"
                     } else if inner == "argument" {
                         "Argument"
                     } else {
                         let tail: view str = inner[9u64..inner.len()]
-                        tail.trim()
+                        if tail.trim().is_empty() { "Argument" } else { tail.trim() }
                     }
                     if user_args.get_view(arg_name) is .Some(v) {
                         push_expanded(mut out, v, percent_encode_values)
@@ -131,6 +185,7 @@ pub fn expand_template(
         text: out.to_str() ?? ""
         cursor_offset_from_end: cursor_from_end
         missing_arguments: move missing
+        clipboard_offsets: move offsets
     }
 }
 
@@ -243,15 +298,19 @@ pub fn SnippetsStore.find_by_keyword(store: SnippetsStore, keyword: str) -> Opti
 }
 
 pub fn SnippetsStore.search(store: SnippetsStore, query: str) -> Vec<Snippet> {
-    let q = query.trim()
     let out: Vec<Snippet> = []
-    for s in store.snippets {
-        if q.is_empty()
-            || fuzzy_match(q, s.name).is_some()
-            || fuzzy_match(q, s.keyword).is_some()
-            || fuzzy_match(q, s.text).is_some()
-        {
-            out.push(clone_snippet(s))
+    for i in move store.search_indices(query, Map.new()) { out.push(store.snippets[i].clone()) }
+    out
+}
+
+pub fn SnippetsStore.search_indices(store: SnippetsStore, query: str, aliases: Map<str, str>) -> Vec<u64> {
+    let q = std.text.trim_view(query)
+    let out: Vec<u64> = []
+    for i in 0u64..store.snippets.len() {
+        let item = store.snippets[i]
+        if q.is_empty() || match_trimmed(q, item.name).is_some() || alias_matches(q, aliases, "snippet", item.id, item.keyword)
+            || match_trimmed(q, item.text).is_some() {
+            out.push(i)
         }
     }
     out

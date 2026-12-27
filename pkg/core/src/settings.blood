@@ -29,10 +29,10 @@ pub enum HyperKeySource {
 pub fn hyper_key_label(src: HyperKeySource) -> str {
     match src {
         HyperKeySource.Disabled => "Off"
-        HyperKeySource.RightCommand => "Right Cmd"
+        HyperKeySource.RightCommand => "Right Command"
         HyperKeySource.CapsLock => "Caps Lock"
-        HyperKeySource.RightOption => "Right Opt"
-        HyperKeySource.RightControl => "Right Ctrl"
+        HyperKeySource.RightOption => "Right Option"
+        HyperKeySource.RightControl => "Right Control"
         HyperKeySource.RightShift => "Right Shift"
     }
 }
@@ -67,12 +67,16 @@ pub struct Settings {
     pub show_suggestions: bool
     pub escape_behavior: EscapeBehavior
     pub clipboard_history_limit: u64
+    pub clipboard_enabled: bool = true
+    pub clipboard_excluded_apps: Vec<str> = []
     pub file_search_enabled: bool
     pub calculator_enabled: bool
     pub window_management_enabled: bool
     pub window_gap: i64
     pub auto_paste: bool = true
     pub hide_on_blur: bool = true
+    pub show_dock_icon: bool = false
+    pub show_menu_bar_icon: bool = false
     pub ai_config: AiConfig
     pub favorites: Vec<str>
     pub hidden_ids: Vec<str>
@@ -201,6 +205,32 @@ pub fn parse_hotkey(label: str) -> HotkeySpec {
     }
 }
 
+/// Use macOS modifier order in compact keycaps, keeping persisted shortcuts readable.
+pub fn hotkey_display(label: str) -> str {
+    if label.is_empty() { return "" }
+    let spec = parse_hotkey(label)
+    let out = std.bytes.Bytes.with_capacity(20u64)
+    if spec.ctrl { out.push_str("⌃") }
+    if spec.opt { out.push_str("⌥") }
+    if spec.shift { out.push_str("⇧") }
+    if spec.cmd { out.push_str("⌘") }
+    let name = match spec.key_code {
+        49u64 => " Space"
+        36u64 => "↵"
+        48u64 => "⇥"
+        53u64 => "⎋"
+        _ => {
+            let key = ""
+            for token in label.split("+") {
+                if key_name_to_macos_keycode(token).is_some() { key = ascii_upper(token.trim()); break }
+            }
+            key
+        }
+    }
+    out.push_str(name)
+    out.to_str() ?? label.clone()
+}
+
 /// Normalize a quick-launch shortcut string (single character `"s"` becomes `"Hyper+S"`).
 pub fn normalize_quick_hotkey(raw: str) -> Option<str> {
     let trimmed = raw.trim()
@@ -221,8 +251,10 @@ pub fn normalize_quick_hotkey(raw: str) -> Option<str> {
         let tok = ascii_fold(part.trim())
         if tok == "hyper" || tok == "command" || tok == "cmd" || tok == "option" || tok == "opt" || tok == "alt" || tok == "control" || tok == "ctrl" || tok == "shift" {
             has_mod = true
-        } else if key_name_to_macos_keycode(tok).is_some() {
+        } else if !has_key && key_name_to_macos_keycode(tok).is_some() {
             has_key = true
+        } else {
+            return .None
         }
     }
     if has_mod && has_key {
@@ -259,6 +291,8 @@ pub fn Settings.defaults() -> Settings {
         window_gap: 8
         auto_paste: true
         hide_on_blur: true
+        show_dock_icon: false
+        show_menu_bar_icon: false
         ai_config: AiConfig.defaults()
         favorites: [
             command_id_str(CommandID.ClipboardHistory)
@@ -273,23 +307,38 @@ pub fn Settings.defaults() -> Settings {
     }
 }
 
-pub fn Settings.set_app_hotkey(mut s: Settings, move hotkey: AppHotkey) -> bool {
-    let .Some(norm) = normalize_quick_hotkey(hotkey.shortcut) else { return false }
-    let norm_fold = ascii_fold(norm)
-    let kept: Vec<AppHotkey> = []
+pub fn reserved_hotkey(spec: HotkeySpec) -> Option<str> {
+    if spec == parse_hotkey("Command+Q") { return .Some("⌘Q is reserved for Quit.") }
+    if spec == parse_hotkey("Control+Command+Q") { return .Some("⌃⌘Q is reserved for Lock Screen.") }
+    .None
+}
+
+/// Compare resolved keycodes and modifier flags so alternate names and modifier order also conflict.
+pub fn Settings.hotkey_error(s: Settings, id: str, value: str) -> Option<str> {
+    let .Some(key) = normalize_quick_hotkey(value) else {
+        return .Some("Enter a key like S or a shortcut like Hyper+S.")
+    }
+    let spec = parse_hotkey(key)
+    if reserved_hotkey(spec) is .Some(message) { return .Some(move message) }
+    if spec == parse_hotkey(s.hotkey) { return .Some("This shortcut opens Bloodcast.") }
     for hk in s.app_hotkeys {
-        if hk.entry_id != hotkey.entry_id && ascii_fold(hk.shortcut) != norm_fold {
-            kept.push(AppHotkey {
-                entry_id: hk.entry_id.clone()
-                name: hk.name.clone()
-                target: hk.target.clone()
-                shortcut: hk.shortcut.clone()
-            })
+        if hk.entry_id != id && spec == parse_hotkey(hk.shortcut) {
+            return .Some("Already used by ${hk.name}.")
         }
     }
-    // Cap at 31 per-app hotkeys (slot 1 is reserved for launcher toggle; macOS host MAX_HOTKEYS = 32)
-    if kept.len() >= 31u64 {
-        return false
+    if s.app_hotkeys.len() >= 31u64 && s.hotkey_for_entry(id).is_empty() {
+        return .Some("Remove an existing hotkey first.")
+    }
+    .None
+}
+
+pub fn Settings.set_app_hotkey(mut s: Settings, move hotkey: AppHotkey) -> bool {
+    if s.hotkey_error(hotkey.entry_id, hotkey.shortcut).is_some() { return false }
+    let .Some(norm) = normalize_quick_hotkey(hotkey.shortcut) else { return false }
+    let previous = std.mem.take(mut s.app_hotkeys)
+    let kept: Vec<AppHotkey> = []
+    for hk in move previous {
+        if hk.entry_id != hotkey.entry_id { kept.push(move hk) }
     }
     kept.push(AppHotkey {
         entry_id: move hotkey.entry_id
@@ -302,18 +351,10 @@ pub fn Settings.set_app_hotkey(mut s: Settings, move hotkey: AppHotkey) -> bool 
 }
 
 pub fn Settings.remove_app_hotkey(mut s: Settings, entry_id: str) {
-    let kept: Vec<AppHotkey> = []
-    for hk in s.app_hotkeys {
-        if hk.entry_id != entry_id {
-            kept.push(AppHotkey {
-                entry_id: hk.entry_id.clone()
-                name: hk.name.clone()
-                target: hk.target.clone()
-                shortcut: hk.shortcut.clone()
-            })
-        }
+    let previous = std.mem.take(mut s.app_hotkeys)
+    for hk in move previous {
+        if hk.entry_id != entry_id { s.app_hotkeys.push(move hk) }
     }
-    s.app_hotkeys = move kept
 }
 
 pub fn Settings.hotkey_for_entry(s: Settings, entry_id: str) -> str {
@@ -438,4 +479,19 @@ pub fn load_usage(path: str) -> Map<str, u64> needs { std.sys.Fs } {
     } catch {
         std.json.Bad { .. } => Map.new()
     }
+}
+
+pub fn Settings.capture_from(s: Settings, source: str) -> bool {
+    s.clipboard_enabled && s.allows_clipboard_source(source)
+}
+
+/// Explicit clipboard actions may work while history is paused, but never on
+/// a concealed, unknown or excluded source.
+pub fn Settings.allows_clipboard_source(s: Settings, source: str) -> bool {
+    let folded = ascii_fold(source.trim())
+    if folded.is_empty() { return false }
+    for app in s.clipboard_excluded_apps {
+        if ascii_fold(app) == folded { return false }
+    }
+    true
 }

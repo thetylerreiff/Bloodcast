@@ -95,6 +95,7 @@ test "selecting an app closes the palette immediately and hotkey restores it" {
         item_id: .None
         keywords: []
     })
+    rebuild_catalog(mut s)
     assert s.palette_visible
     let _ = update_state(mut s, Msg.QueryChanged { text: "Safari" })
     let _ = update_state(mut s, Msg.Activate)
@@ -236,7 +237,7 @@ test "daily-driver polish: blur auto-hide, hotkey presets, auto-paste, aliases, 
     let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
     assert s.palette_visible
     let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
-    assert s.palette_was_focused
+    assert s.palette_focus == .Some(true)
     let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
     assert !s.palette_visible
 
@@ -272,6 +273,7 @@ test "daily-driver polish: blur auto-hide, hotkey presets, auto-paste, aliases, 
         item_id: .None
         keywords: []
     })
+    rebuild_catalog(mut s)
     let _ = update_state(mut s, Msg.AppHotkeyDraftTarget { text: "Safari" })
     let _ = update_state(mut s, Msg.AppHotkeyDraftKey { text: "s" })
     let _ = update_state(mut s, Msg.SaveAppHotkeyDraft)
@@ -307,6 +309,7 @@ test "daily-driver polish: blur auto-hide, hotkey presets, auto-paste, aliases, 
     assert s.rooms.rooms.len() == before_r + 1u64
 
     // Clipboard activation respects auto_paste setting
+    let _ = s.clipboard.record("Hello", "Notes", 500u64)
     s.pending_actions.clear()
     let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Clipboard })
     let _ = update_state(mut s, Msg.Activate)
@@ -350,7 +353,9 @@ test "headless GPU runner renders palette screens overlays and all sibling windo
             core.PaletteMode.About
         ]
         for m in modes {
-            state.palette.mode = m
+            let _ = update_state(mut state, Msg.OpenMode { mode: m })
+            runner.invalidate_all()
+            runner.wake_now()
             let alive = runner.next(mut state, describe_shell, draw_window, on_message)
             assert alive
             assert runner.open_count() == 4u64
@@ -384,16 +389,1711 @@ test "launch at login, keychain AI actions, and mac host wakeup dispatch cleanly
     assert s.pending_actions.contains(OsAction.LoadAiApiKeyFromKeychain)
     s.pending_actions.clear()
 
-    let _ = update_state(mut s, Msg.SetAiApiKey { text: "sk-ant-test" })
-    let _ = update_state(mut s, Msg.SaveAiApiKey)
-    assert s.pending_actions.contains(OsAction.SaveAiApiKeyToKeychain)
+    let _ = update_state(mut s, Msg.EditAiApiKey)
+    assert s.pending_actions.contains(OsAction.PromptAiApiKey)
     s.pending_actions.clear()
 
+    s.ai_key_in_keychain = true
     let _ = update_state(mut s, Msg.ClearAiApiKey)
-    assert s.ai_api_key.is_empty()
-    assert s.pending_actions.contains(OsAction.ClearAiApiKeyFromKeychain)
+    assert s.ai_key_in_keychain && s.pending_actions.is_empty() && s.settings_dialog.is_some()
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: true })
+    assert s.pending_actions.contains(OsAction.ClearAiApiKeyFromKeychain { account: "ai-key-anthropic" })
     s.pending_actions.clear()
 
     let _ = update_state(mut s, Msg.MacHostEvent)
     assert s.pending_actions.contains(OsAction.PollMacHost)
+}
+
+test "root results share one selection across inline answers files fallbacks and actions" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    s.files.add("/Users/alice/Documents/roadmap.md", "roadmap.md", false, 2i8)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "roadmap" })
+    assert s.ranked_cache[0u64].entry.kind == core.EntryKind.File
+    assert primary_action_label(s) == "Open File"
+    let _ = update_state(mut s, Msg.ToggleActionsMenu)
+    assert active_menu_items(s)[0u64].title == "Open File"
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.CopyPathOrTarget })
+    assert s.pending_actions.contains(OsAction.CopyToPasteboard { text: "/Users/alice/Documents/roadmap.md" })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "roadmap.md" })
+    assert s.ranked_cache[0u64].entry.kind == core.EntryKind.File
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "/Users/alice/Documents/roadmap.md" })
+    assert !s.palette_visible
+
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "20% of 150" })
+    assert primary_action_label(s) == "Copy Answer"
+    assert current_row_count(s) == 5u64
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.contains(OsAction.CopyToPasteboard { text: "30" })
+    let _ = update_state(mut s, Msg.MoveDown)
+    assert primary_action_label(s) == "Ask Quick AI"
+    let _ = update_state(mut s, Msg.ActivateRow { index: 1u64 })
+    assert s.pending_actions.contains(OsAction.AskQuickAi { prompt: "20% of 150" })
+    let _ = update_state(mut s, Msg.BackOrClear)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "#60a5fa" })
+    assert primary_action_label(s) == "Copy Hex"
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.contains(OsAction.CopyToPasteboard { text: "#60A5FA" })
+}
+
+test "blur does not leave stale results and meeting buttons open their own URL" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Restart" })
+    assert s.ranked_cache[0u64].entry.system_action == .Some(core.SystemActionID.Restart)
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    assert s.palette.query.is_empty()
+    assert s.ranked_cache[0u64].entry.command == .Some(core.CommandID.ClipboardHistory)
+    let _ = update_state(mut s, Msg.JoinMeeting { url: "https://meet.google.com/example" })
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "https://meet.google.com/example" })
+    assert !s.palette_visible
+}
+
+test "compact launcher expands on Down and exposes the entire scroll range" {
+    provide { ui.WindowHost } {
+        let state = BloodcastApp.seeded("/Users/alice", "/cfg")
+        state.settings.compact_mode = true
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert palette_collapsed(state)
+        assert runner.send(mut state, WinId.Palette, Msg.MoveDown, on_message)
+        runner.wake_now()
+        assert runner.next(mut state, describe_shell, draw_window, on_message)
+        assert !palette_collapsed(state)
+        assert state.palette.selection == 0u64
+        assert_selected_row_in_viewport(mut runner, state)
+        let .Some(target) = active_scroll_target(state) else { assert false; return }
+        let .Some(ix) = runner.find_slot(WinId.Palette) else { assert false; return }
+        let .Some(slot) = runner.take_slot(ix) else { assert false; return }
+        let end_id = target.list_id.child("lr").index(current_row_count(state) - 1u64)
+        let last_visible_in_tree = slot.session.scene.rect_of(end_id).is_some()
+        runner.restore_slot(ix, move slot)
+        assert last_visible_in_tree
+    }
+}
+
+priv fn draw_test_palette(s: BloodcastApp, mut v: ui.View<Msg>) {
+    draw_palette(WinId.Palette, s, mut v)
+}
+
+priv fn test_palette_dispatch(mut s: BloodcastApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on_message(mut s, move msg, mut cmds)
+    cmds
+}
+
+/// Drive the same routed events as the native host, including focus, editing and modal barriers.
+priv fn send_input(mut w: ui.Scene<Msg>, mut s: BloodcastApp, move input: ui.Input) {
+    let shell = ui.FakeShell {}
+    w.input_with(mut s, input, draw_test_palette, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_palette)
+}
+
+priv fn focused_palette(mut s: BloodcastApp) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(512u64, 750.0, 475.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_palette)
+    let focus = palette_focus_id(s)
+    send_input(mut w, mut s, .Focus { id: focus })
+    w
+}
+
+test "routed action search keeps root query and restores focus on escape and setting an alias" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let w = focused_palette(mut s)
+    assert w.focused() == search_field_id()
+    send_input(mut w, mut s, .Commit { text: "clip" })
+    assert s.palette.query == "clip"
+    let cmd = ui.Mods { cmd: true }
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'k' }, mods: cmd })
+    assert s.open_menu == OpenMenu.Actions
+    assert w.focused() == palette_focus_id(s)
+    send_input(mut w, mut s, .Commit { text: "alias" })
+    assert s.menu_query == "alias"
+    assert s.palette.query == "clip"
+    send_input(mut w, mut s, .Key { key: .Escape })
+    assert s.open_menu == OpenMenu.None
+    assert w.focused() == search_field_id()
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'k' }, mods: cmd })
+    send_input(mut w, mut s, .Commit { text: "alias" })
+    send_input(mut w, mut s, .Key { key: .Enter })
+    assert s.open_menu == OpenMenu.SetAlias
+    assert w.focused() == palette_focus_id(s)
+    send_input(mut w, mut s, .Commit { text: "cb" })
+    send_input(mut w, mut s, .Key { key: .Enter })
+    assert s.open_menu == OpenMenu.None
+    assert s.settings.aliases.lookup("command:clipboard-history") == .Some("cb")
+    assert w.focused() == search_field_id()
+}
+
+test "routed actions copy without pasting and isolate destructive confirmations" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = s.clipboard.record("book title", "Notes", 500u64)
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Clipboard })
+    let w = focused_palette(mut s)
+    send_input(mut w, mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    assert s.pending_actions.contains(OsAction.CopyToPasteboard { text: "book title" })
+    assert !s.pending_actions.contains(OsAction.CopyAndPaste { text: "book title" })
+    assert !s.palette_visible
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Restart" })
+    let dialog = focused_palette(mut s)
+    send_input(mut dialog, mut s, .Key { key: .Enter })
+    assert s.confirm_dialog.is_some()
+    assert dialog.focused() == palette_focus_id(s)
+    send_input(mut dialog, mut s, .Activate { id: search_field_id() })
+    send_input(mut dialog, mut s, .Commit { text: "behind" })
+    assert s.palette.query == "Restart"
+    send_input(mut dialog, mut s, .Key { key: .Escape })
+    assert s.confirm_dialog.is_none()
+    assert !s.pending_actions.contains(OsAction.RunSystemAction { id: core.SystemActionID.Restart })
+    assert dialog.focused() == search_field_id()
+}
+
+test "routed editor enter and backspace navigate without activating hidden results" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = update_state(mut s, Msg.QueryChanged { text: "snippets" })
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Snippets })
+    let w = focused_palette(mut s)
+    let cmd = ui.Mods { cmd: true }
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'n' }, mods: cmd })
+    assert s.palette.mode == core.PaletteMode.SnippetEditor
+    assert w.focused() == palette_focus_id(s)
+    send_input(mut w, mut s, .Commit { text: "Email" })
+    assert s.snip_draft_name == "Email"
+    send_input(mut w, mut s, .Key { key: .Tab })
+    send_input(mut w, mut s, .Commit { text: ";mail" })
+    assert s.snip_draft_keyword == ";mail"
+    send_input(mut w, mut s, .Key { key: .Tab })
+    send_input(mut w, mut s, .Commit { text: "alice@example.com" })
+    send_input(mut w, mut s, .Key { key: .Enter, mods: cmd })
+    assert s.palette.mode == core.PaletteMode.Snippets
+    assert s.palette.selection + 1u64 == s.snippets.snippets.len()
+    assert !s.palette.status_message.is_empty()
+    send_input(mut w, mut s, .Key { key: .Backspace })
+    assert s.palette.mode == core.PaletteMode.Launcher
+    assert s.palette.query == "snippets"
+    assert w.focused() == search_field_id()
+}
+
+test "entry bindings reject conflicts and hotkeys open a hidden command with a clean stack" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.SetHotkey })
+    let _ = update_state(mut s, Msg.MenuQueryChanged { text: "Alt+Space" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert !s.menu_error.is_empty()
+    assert s.settings.app_hotkeys.is_empty()
+    let _ = update_state(mut s, Msg.MenuQueryChanged { text: "K" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.settings.app_hotkeys.len() == 1u64
+    let _ = update_state(mut s, Msg.MoveDown)
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.SetHotkey })
+    let _ = update_state(mut s, Msg.MenuQueryChanged { text: "Command+Shift+Ctrl+Alt+K" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert !s.menu_error.is_empty()
+    assert s.settings.app_hotkeys[0u64].entry_id == "command:clipboard-history"
+    let _ = update_state(mut s, Msg.Dismiss)
+    let _ = update_state(mut s, Msg.RunAppHotkey { slot: 0u64 })
+    assert s.palette_visible
+    assert s.palette.mode == core.PaletteMode.Clipboard
+    let _ = update_state(mut s, Msg.PopToRoot)
+    assert s.palette.mode == core.PaletteMode.Launcher
+    assert s.palette.back_stack.is_empty()
+    assert s.open_menu == OpenMenu.None
+}
+
+test "keyboard navigation follows emoji rows and reorders favorites without losing selection" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = update_state(mut s, Msg.MoveFavorite { down: true })
+    assert s.settings.favorites[1u64] == "command:clipboard-history"
+    assert s.palette.selection == 1u64
+    let _ = update_state(mut s, Msg.JumpSection { down: true })
+    assert s.palette.selection == s.settings.favorites.len()
+    let _ = update_state(mut s, Msg.JumpSection { down: false })
+    assert s.palette.selection == 0u64
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Emoji })
+    let _ = update_state(mut s, Msg.MoveDown)
+    assert s.palette.selection == EMOJI_COLUMNS
+    let _ = update_state(mut s, Msg.MoveHorizontal { delta: 1 })
+    let _ = update_state(mut s, Msg.MoveUp)
+    assert s.palette.selection == 1u64
+    let _ = update_state(mut s, Msg.MoveUp)
+    assert s.palette.selection < current_row_count(s)
+    assert s.palette.selection + EMOJI_COLUMNS >= current_row_count(s)
+}
+
+test "quicklink argument shortcuts encode each value once and keep the search on cancel" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = update_state(mut s, Msg.QueryChanged { text: "GH    café & tea?" })
+    assert s.ranked_cache[0u64].entry.kind == core.EntryKind.Quicklink
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "https://github.com/search?q=caf%C3%A9%20%26%20tea%3F" })
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "gh" })
+    let w = focused_palette(mut s)
+    send_input(mut w, mut s, .Key { key: .Enter })
+    assert s.prompt.is_some()
+    assert w.focused() == palette_focus_id(s)
+    send_input(mut w, mut s, .Key { key: .Enter })
+    assert s.prompt.is_some()
+    send_input(mut w, mut s, .Key { key: .Escape })
+    assert s.prompt.is_none() && s.palette.query == "gh"
+    assert w.focused() == search_field_id()
+    send_input(mut w, mut s, .Key { key: .Enter })
+    send_input(mut w, mut s, .Commit { text: "a/b" })
+    send_input(mut w, mut s, .Key { key: .Enter })
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "https://github.com/search?q=a%2Fb" })
+}
+
+test "named snippet fields preserve values and copy intent through routed input" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let template = "Dear {argument:Name}, {argument:Message} — {argument:Name}"
+    let _ = s.snippets.add("Letter", ";letter", template)
+    rebuild_catalog(mut s)
+    let _ = update_state(mut s, Msg.QueryChanged { text: ";letter" })
+    assert s.ranked_cache[0u64].entry.kind == core.EntryKind.Snippet
+    assert s.ranked_cache[0u64].entry.target.is_empty()
+    let w = focused_palette(mut s)
+    send_input(mut w, mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    assert s.prompt.is_some()
+    send_input(mut w, mut s, .Commit { text: "Ada" })
+    send_input(mut w, mut s, .Key { key: .Enter })
+    assert s.prompt_value.is_empty()
+    send_input(mut w, mut s, .Commit { text: "Hello" })
+    send_input(mut w, mut s, .Key { key: .Enter })
+    assert !s.palette_visible
+    assert s.pending_actions.contains(OsAction.ExpandAndPasteSnippet {
+        template: template.clone()
+        paste: false
+        arguments: [core.TemplateArgument { name: "Name", value: "Ada" }, core.TemplateArgument { name: "Message", value: "Hello" }]
+    })
+}
+
+test "custom command arguments are separate from script text and retained on rerun" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Port Lookup" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.prompt.is_some()
+    assert s.last_shell_script.is_empty()
+    let _ = update_state(mut s, Msg.ArgumentChanged { text: "8080" })
+    let _ = update_state(mut s, Msg.SubmitArgument)
+    assert s.palette.mode == core.PaletteMode.CommandOutput
+    let expected = OsAction.RunShellCommand {
+        title: "Port Lookup"
+        script: s.custom_commands.commands[3u64].script.clone()
+        arg1: "8080"
+        mode: core.CommandOutputMode.FullOutput
+    }
+    assert s.pending_actions.contains(expected)
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.RerunLastCommand)
+    assert s.pending_actions.is_empty()
+    complete_script(mut s, CmdResult { ok: true, output: "Port is in use" })
+    let _ = update_state(mut s, Msg.RerunLastCommand)
+    assert s.pending_actions.contains(expected)
+}
+
+test "clipboard starts empty, preserves the selected clip on pin and confirms history changes" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    assert s.clipboard.items.is_empty()
+    let a = s.clipboard.record("One", "Notes", 1u64)
+    let _ = s.clipboard.record("Two", "Safari", 2u64)
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Clipboard })
+    let _ = update_state(mut s, Msg.MoveDown)
+    assert selected_clip_id(s) == .Some(a)
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.ToggleClipPin })
+    assert selected_clip_id(s) == .Some(a)
+    assert s.palette.selection == 0u64
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.DeleteClip })
+    assert s.confirm_dialog.is_some() && s.clipboard.items.len() == 2u64
+    let _ = update_state(mut s, Msg.ConfirmCancel)
+    let _ = update_state(mut s, Msg.RequestClearClips)
+    assert s.settings_dialog.is_some() && s.confirm_dialog.is_none()
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: true })
+    assert s.clipboard.items.len() == 1u64 && selected_clip_id(s) == .Some(a)
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.DeleteClip })
+    let _ = update_state(mut s, Msg.ConfirmAccept)
+    assert s.clipboard.items.is_empty()
+    assert !primary_available(s)
+}
+
+test "clipboard privacy settings apply to capture and calculator history without breaking copy" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let _ = update_state(mut s, Msg.ExcludedAppChanged { text: "  Notes " })
+    let _ = update_state(mut s, Msg.ExcludeClipboardApp)
+    assert !s.settings.capture_from("notes")
+    assert s.settings.capture_from("Notestack")
+    let _ = update_state(mut s, Msg.ToggleClipboardCapture)
+    assert !s.settings.capture_from("Other")
+    assert s.settings.allows_clipboard_source("Other")
+    assert !s.settings.allows_clipboard_source(" NOTES ")
+    assert !s.settings.allows_clipboard_source("")
+    assert s.pending_actions.contains(OsAction.ResetPasteboard)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "2 + 8" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.clipboard.items.is_empty()
+    assert s.pending_actions.contains(OsAction.CopyToPasteboard { text: "10" })
+    let _ = update_state(mut s, Msg.ToggleClipboardCapture)
+    let _ = update_state(mut s, Msg.AllowClipboardApp { name: "Notes" })
+    assert s.settings.capture_from("Notes")
+}
+
+test "window dialogs cancel safely and deleting the active note selects its neighbor" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    let .Some(id) = s.active_note_id else { assert false; return }
+    let _ = update_state(mut s, Msg.NotesWinDelete { id })
+    assert s.notes_dialog.is_some() && s.notes.find_by_id(id).is_some()
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Notes, accept: false })
+    assert s.notes_dialog.is_none() && s.notes.find_by_id(id).is_some()
+    let _ = update_state(mut s, Msg.NotesWinDelete { id })
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Notes, accept: true })
+    assert s.notes.find_by_id(id).is_none() && s.active_note_id != .Some(id)
+    let _ = update_state(mut s, Msg.RequestImport)
+    assert s.settings_dialog.is_some() && !s.pending_actions.contains(OsAction.ImportBackup)
+    let _ = update_state(mut s, Msg.CloseSettingsWin)
+    assert s.settings_dialog.is_none()
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.ImportBackup })
+    assert s.confirm_dialog.is_some()
+    let _ = update_state(mut s, Msg.ConfirmAccept)
+    assert s.pending_actions.contains(OsAction.ImportBackup)
+}
+
+test "system appearance tracks the host while explicit choices stay fixed" {
+    let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+    s.settings.appearance = core.AppearanceMode.System
+    s.system_dark = false
+    assert !is_dark_theme(s)
+    s.system_dark = true
+    assert is_dark_theme(s)
+    s.settings.appearance = core.AppearanceMode.Light
+    assert !is_dark_theme(s)
+    s.system_dark = false
+    s.settings.appearance = core.AppearanceMode.Dark
+    assert is_dark_theme(s)
+}
+
+priv fn assert_accessible_frame(mut runner: ui.app.Runner<WinId, Msg>, win: WinId, dark: bool) needs { std.r#test.Asserts } {
+    let .Some(ix) = runner.find_slot(win) else { assert false; return }
+    let .Some(slot) = runner.take_slot(ix) else { assert false; return }
+    let layout = ui.lint_layout(slot.session.scene, ui.LayoutLintConfig.strict())
+    let inside_outline = true
+    if win == WinId.Palette {
+        let body = ui.key("palette_stack").child("palette_body")
+        for rule in ["hdr_sep", "footer_sep"] {
+            if slot.session.scene.rect_of(body.child(rule)) is .Some(rect) {
+                if rect.x < PALETTE_BORDER || rect.x + rect.w > PALETTE_WIDTH - PALETTE_BORDER {
+                    inside_outline = false
+                }
+            }
+        }
+    }
+    let contrast: Vec<ui.LayoutFinding> = []
+    ui.lint_contrast(slot.session.scene, ui.ContrastConfig { theme: if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light } }, mut contrast)
+    runner.restore_slot(ix, move slot)
+    for issue in layout { dbg(issue.detail.clone()); dbg(issue.rect.y) }
+    for issue in contrast { dbg(issue.detail.clone()); dbg(issue.rect.x); dbg(issue.rect.y) }
+    assert layout.is_empty()
+    assert contrast.is_empty()
+    assert inside_outline
+}
+
+test "launcher and popovers retain the Blood crimson outline in both themes" {
+    let crimson = ui.Color.srgb(220u8, 31u8, 58u8, 1.0)
+    for dark in [true, false] {
+        let panel = style_panel_root(dark)
+        assert panel.border_w == 1.5 && panel.border == .Some(crimson)
+        assert style_popover_panel(dark).border == .Some(crimson)
+        assert style_dialog_panel(dark).border == .Some(crimson)
+    }
+}
+
+test "paste actions name the receiving app and resetting search keeps blur dismissal active" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    let _ = s.clipboard.record("Text", "Notes", 1u64)
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Clipboard })
+    assert primary_action_label(s) == "Paste to Active App"
+    s.frontmost_app = "TextEdit"
+    s.target_pid = 99u64
+    assert primary_action_label(s) == "Paste to TextEdit"
+    let _ = update_state(mut s, Msg.ToggleAutoPaste)
+    assert primary_action_label(s) == "Copy to Clipboard"
+    let actions = transfer_actions(s)
+    assert actions[1u64].title == "Paste to TextEdit"
+    let _ = update_state(mut s, Msg.PopToRoot)
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    assert !s.palette_visible
+}
+
+test "filtered libraries follow effective aliases, edits, and deletion without selecting a stale row" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let snip = s.snippets.add("Release", ";old-tag", "Rocket launch")
+    let link = s.quicklinks.add("Docs", "https://example.org/docs", ";old-site")
+    let cmd = s.custom_commands.add("Build", "echo done", core.CommandOutputMode.FullOutput, "")
+    s.settings.set_alias("snippet:${snip}", ";launch-plan")
+    s.settings.set_alias("quicklink:${link}", ";reading-list")
+    s.settings.set_alias("custom-command:${cmd}", ";rebuild-app")
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Snippets })
+    let _ = update_state(mut s, Msg.QueryChanged { text: ";old-tag" })
+    assert current_row_count(s) == 0u64
+    let _ = update_state(mut s, Msg.QueryChanged { text: ";LAUNCH-plan" })
+    assert current_row_count(s) == 1u64
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.EditSnippet })
+    assert s.snip_edit_id == .Some(snip)
+    s.snip_draft_keyword = ";new-code"
+    let _ = update_state(mut s, Msg.SaveSnippetDraft)
+    assert s.palette.mode == core.PaletteMode.Snippets && current_row_count(s) == 0u64
+    let _ = update_state(mut s, Msg.ClearFilter)
+    assert current_row_count(s) == s.snippets.snippets.len()
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Quicklinks })
+    let _ = update_state(mut s, Msg.QueryChanged { text: ";reading-list" })
+    assert current_row_count(s) == 1u64
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.DeleteQuicklink })
+    let _ = update_state(mut s, Msg.ConfirmAccept)
+    assert s.quicklinks.find_by_id(link).is_none() && current_row_count(s) == 0u64
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.CustomCommands })
+    let _ = update_state(mut s, Msg.QueryChanged { text: ";rebuild-app" })
+    assert current_row_count(s) == 1u64
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.EditCustomCommand })
+    assert s.cc_edit_id == .Some(cmd)
+    let _ = update_state(mut s, Msg.PopToRoot)
+    let note = s.notes.create("\r\n  #   火星 \r\nChecklist", 0u64)
+    assert core.derive_note_title("\r\n  #   火星 \r\nChecklist") == "火星"
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Notes })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "火星" })
+    assert current_row_count(s) == 1u64
+    s.active_note_id = .Some(note)
+    let _ = update_state(mut s, Msg.NotesWinBodyChanged { text: "Revised checklist" })
+    assert current_row_count(s) == 0u64
+}
+
+test "palette layout and contrast are clean in light and dark appearance" {
+    provide { ui.WindowHost } {
+        let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+        let _ = s.clipboard.record("An example from Notes", "Notes", 100u64)
+        s.files.add("/Users/alice/Documents/Team Notes/roadmap.md", "roadmap.md", false, 2i8)
+        let wide = "WWW Project 詳細情報 with a long name → WWWWWWWWWWWWWWWWWWWWWWWWWW"
+        let key = ";WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+        let _ = s.snippets.add(wide, key, "Header\n${wide}\n{argument:name}")
+        let _ = s.quicklinks.add(wide, "https://example.org/${wide}?to={argument:name}&q={query}", key)
+        let _ = s.notes.create(wide, 1u64)
+        let _ = s.custom_commands.add(wide, "echo ${wide}", core.CommandOutputMode.Compact, "Action")
+        let _ = s.calc_history.record(core.CalcHistoryInput { expression: wide.clone(), result: wide.clone(), source_badge: "Expression", target_badge: "Result" })
+        s.files.add("/Users/alice/Documents/Planning/${wide}/${wide}.txt", "${wide}.txt", false, 2i8)
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+        let modes: Vec<core.PaletteMode> = [
+            core.PaletteMode.Launcher
+            core.PaletteMode.Clipboard
+            core.PaletteMode.Emoji
+            core.PaletteMode.Snippets
+            core.PaletteMode.SnippetEditor
+            core.PaletteMode.FileSearch
+            core.PaletteMode.Quicklinks
+            core.PaletteMode.Notes
+            core.PaletteMode.QuicklinkEditor
+            core.PaletteMode.NoteEditor
+            core.PaletteMode.CalculatorHistory
+            core.PaletteMode.CustomCommands
+            core.PaletteMode.CustomCommandEditor
+            core.PaletteMode.QuickAI
+        ]
+        for pass in 0u64..2u64 {
+            let dark = pass == 0u64
+            s.settings.appearance = if dark { core.AppearanceMode.Dark } else { core.AppearanceMode.Light }
+            for m in modes {
+                let _ = update_state(mut s, Msg.OpenMode { mode: m })
+                if current_row_count(s) > 0u64 { s.palette.selection = current_row_count(s) - 1u64 }
+                runner.invalidate_all()
+                runner.wake_now()
+                assert runner.next(mut s, describe_shell, draw_window, on_message)
+                assert_accessible_frame(mut runner, WinId.Palette, dark)
+            }
+            let _ = update_state(mut s, Msg.PopToRoot)
+            let searches: Vec<str> = ["clip", "20% of 150", "roadmap", "#60a5fa"]
+            for text in searches {
+                let _ = update_state(mut s, Msg.QueryChanged { text: text.clone() })
+                runner.invalidate_all()
+                runner.wake_now()
+                assert runner.next(mut s, describe_shell, draw_window, on_message)
+                assert_accessible_frame(mut runner, WinId.Palette, dark)
+            }
+            let _ = update_state(mut s, Msg.QueryChanged { text: "" })
+            let _ = update_state(mut s, Msg.ToggleActionsMenu)
+            runner.invalidate_all()
+            runner.wake_now()
+            assert runner.next(mut s, describe_shell, draw_window, on_message)
+            assert_accessible_frame(mut runner, WinId.Palette, dark)
+            let _ = update_state(mut s, Msg.CloseMenu)
+        }
+    }
+}
+
+test "uninstall only offers exact data matches and keeps them by default" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Applications/Cot.app")?
+        std.sys.Fs.make_dir_all("/System/Applications/SystemApp.app")?
+        std.sys.Fs.make_dir_all("/home/ada/Library/Caches/Cot")?
+        std.sys.Fs.make_dir_all("/home/ada/Library/Caches/Scotland Yard")?
+        std.sys.Fs.make_dir_all("/home/ada/Library/Preferences")?
+        std.sys.write_text("/home/ada/Library/Preferences/com.example.Cot.plist", "prefs")?
+        std.sys.write_text("/home/ada/Library/Preferences/com.other.Cot.plist", "unrelated")?
+        let s = BloodcastApp.seeded("/home/ada", "/config")
+        s.installed_apps = core.discover_apps(["/Applications", "/System/Applications"])
+        rebuild_catalog(mut s)
+        let _ = update_state(mut s, Msg.QueryChanged { text: "SystemApp" })
+        let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.OpenUninstall })
+        assert s.palette.mode == core.PaletteMode.Launcher
+        let _ = update_state(mut s, Msg.QueryChanged { text: "Cot" })
+        let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.OpenUninstall })
+        assert s.palette.mode == core.PaletteMode.Uninstall
+        s.uninstall_paths = scan_app_uninstall_paths(UninstallTarget { name: "Cot", path: "/Applications/Cot.app", bundle_id: "com.example.Cot" }, "/home/ada")
+        assert s.uninstall_paths.len() == 3u64
+        assert s.uninstall_paths[1u64] == "/home/ada/Library/Caches/Cot"
+        assert s.uninstall_paths[2u64] == "/home/ada/Library/Preferences/com.example.Cot.plist"
+        let _ = update_state(mut s, Msg.TriggerUninstallTrash)
+        let .Some(dialog) = s.confirm_dialog else { assert false; return }
+        assert dialog.kind == ConfirmTarget.TrashPaths { paths: ["/Applications/Cot.app"] }
+        let _ = update_state(mut s, Msg.ConfirmCancel)
+        let _ = update_state(mut s, Msg.ToggleUninstallPath { index: 2u64 })
+        let _ = update_state(mut s, Msg.TriggerUninstallTrash)
+        let _ = update_state(mut s, Msg.ConfirmAccept)
+        assert s.pending_actions.contains(OsAction.MoveToTrash {
+            paths: ["/Applications/Cot.app", "/home/ada/Library/Preferences/com.example.Cot.plist"]
+        })
+    }
+}
+
+test "restore persists portable data and keeps a recovery copy without touching private stores" {
+    provide { std.sys.MemFs } {
+        let s = BloodcastApp.seeded("/home/ada", "/test/restore")
+        s.settings.compact_mode = true
+        let id = s.notes.create("Release notes\nVersion 2", 0u64)
+        assert export_backup(s).starts_with("Backup saved")
+        s.settings.compact_mode = false
+        let _ = s.notes.update(id, "Current draft", 1u64)
+        let _ = s.clipboard.record("Private", "Messages", 123u64)
+        assert restore_backup(mut s).starts_with("Backup restored")
+        assert s.settings.compact_mode && s.clipboard.items[0u64].content == "Private"
+        assert s.pending_actions.contains(OsAction.SyncHyperKey)
+        assert core.load_settings("/test/restore/settings.json").compact_mode
+        let saved_notes = core.load_notes("/test/restore/notes.json")
+        let .Some(saved) = saved_notes.find_by_id(id) else { assert false; return }
+        assert saved.body == "Release notes\nVersion 2"
+        let previous = core.load_backup("/test/restore/before-restore.json")?
+        let .Some(before) = previous.notes.find_by_id(id) else { assert false; return }
+        assert before.body == "Current draft" && !previous.settings.compact_mode
+        assert !(std.sys.Fs.exists("/test/restore/clipboard.json") ?? true)
+    }
+}
+
+test "rejected backup and failed writes never report success" {
+    provide { std.sys.MemFs } {
+        let s = BloodcastApp.seeded("/home/ada", "/test/invalid")
+        let invalid = portable_snapshot(s)
+        invalid.schema_version = 2u64
+        invalid.settings.compact_mode = !s.settings.compact_mode
+        core.save_backup(invalid, "/test/invalid/backup.json")?
+        assert restore_backup(mut s).starts_with("Unsupported")
+        assert invalid.settings.compact_mode != s.settings.compact_mode
+        assert !(std.sys.Fs.exists("/test/invalid/before-restore.json") ?? true)
+        std.sys.write_text("/test/invalid/backup.json", "truncated")?
+        assert restore_backup(mut s).starts_with("Invalid")
+        s.config_dir = "/test/invalid/backup.json"
+        assert !save_or_report(mut s, OsAction.SaveNotes)
+        assert s.note_save_status == "Not saved"
+        assert s.settings_feedback.contains("Could not save notes")
+    }
+}
+
+test "Dock and menu bar icons start hidden, change independently and persist" {
+    provide { std.sys.MemFs } {
+        let s = BloodcastApp.seeded("/home/ada", "/app/prefs")
+        assert icon_flags(s.settings) == 0u64
+        let _ = update_state(mut s, Msg.SetDockIcon { visible: true })
+        assert icon_flags(s.settings) == 1u64 && s.pending_actions.contains(OsAction.SaveSettings)
+        let _ = update_state(mut s, Msg.SetMenuBarIcon { visible: true })
+        assert icon_flags(s.settings) == 3u64
+        let _ = update_state(mut s, Msg.SetDockIcon { visible: false })
+        assert icon_flags(s.settings) == 2u64
+        assert save_or_report(mut s, OsAction.SaveSettings)
+        let persisted = core.load_settings("/app/prefs/settings.json")
+        assert persisted.show_menu_bar_icon && !persisted.show_dock_icon
+        apply_icon_flags(mut s, 0u64)
+        assert icon_flags(s.settings) == 0u64 && s.settings_feedback.contains("macOS")
+        // The last release did not declare either setting. Its other preferences must survive.
+        s.settings.compact_mode = true
+        let raw = std.json.encode(s.settings)
+        let legacy = raw.replace("\"show_dock_icon\":false,", "").replace("\"show_menu_bar_icon\":false,", "")
+        assert !legacy.contains("show_dock_icon") && !legacy.contains("show_menu_bar_icon")
+        std.sys.write_text("/app/prefs/settings.json", legacy)?
+        let migrated = core.load_settings("/app/prefs/settings.json")
+        assert migrated.compact_mode && icon_flags(migrated) == 0u64
+    }
+}
+
+test "Quit is application-wide and window closing stays local" {
+    let cmd = ui.Mods { cmd: true }
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let w = focused_palette(mut s)
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'w' }, mods: cmd })
+    assert !s.palette_visible && !s.quit_requested
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'k' }, mods: cmd })
+    assert s.open_menu == OpenMenu.Actions
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'q' }, mods: cmd })
+    assert s.quit_requested
+
+    provide { ui.WindowHost } {
+        let state = BloodcastApp.seeded("/home/ada", "/cfg")
+        state.show_settings_window = true
+        state.show_notes_window = true
+        state.show_ai_window = true
+        let r = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        assert r.next(mut state, describe_shell, draw_window, on_message)
+        let _ = r.send(mut state, WinId.Settings, Msg.CloseSettingsWin, on_message)
+        assert !r.should_exit() && !state.show_settings_window && state.show_notes_window
+        let _ = r.send(mut state, WinId.Palette, Msg.HidePalette, on_message)
+        assert !r.should_exit() && !state.palette_visible
+        let _ = r.send(mut state, WinId.Notes, Msg.Quit, on_message)
+        assert state.quit_requested && r.should_exit()
+        assert !r.next(mut state, describe_shell, draw_window, on_message)
+    }
+}
+
+test "native editor anchors match the rendered fields and save multiline drafts" {
+    provide { ui.WindowHost } {
+        let s = BloodcastApp.seeded("/home/ada", "/cfg")
+        s.native_editors = true
+        s.show_notes_window = true
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+        let modes = [core.PaletteMode.SnippetEditor, core.PaletteMode.CustomCommandEditor, core.PaletteMode.NoteEditor]
+        for mode in modes {
+            let _ = update_state(mut s, Msg.OpenMode { mode })
+            runner.invalidate_all()
+            runner.wake_now()
+            assert runner.next(mut s, describe_shell, draw_window, on_message)
+            let .Some(frame) = editor_frame(mut runner, WinId.Palette, draft_text_id(mode)) else { assert false; return }
+            let (rect, _) = frame
+            assert rect.w > 600.0 && rect.h >= 96.0
+            assert editor_frame(mut runner, WinId.Notes, note_text_id()).is_some()
+            for direction in [false, true] {
+                assert editor_frame(mut runner, WinId.Palette, adjacent_control(mode, direction)).is_some()
+            }
+            s.snip_draft_name = "Multiline"
+            s.cc_draft_name = "Multiline"
+            apply_editor_text(mut s, "first line\n\n第三行")
+            route_editor_action(mut runner, mut s, 11u64)
+            assert s.palette.mode != mode
+        }
+        let matches = s.snippets.search("Multiline")
+        assert matches.len() == 1u64 && matches[0u64].text == "first line\n\n第三行"
+        let commands = s.custom_commands.search("Multiline")
+        assert commands.len() == 1u64 && commands[0u64].script == "first line\n\n第三行"
+        let notes = s.notes.search("第三行")
+        assert notes.len() == 1u64 && notes[0u64].body == "first line\n\n第三行"
+    }
+}
+
+test "disabled AI stays out of commands, fallbacks and Tab while provider selection preserves edits" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.SetAiModel { text: "model I chose" })
+    let _ = update_state(mut s, Msg.SetAiProvider { provider: core.AiProviderKind.Ollama })
+    assert s.settings.ai_config.model == "model I chose"
+    let _ = update_state(mut s, Msg.SetAiEnabled { enabled: false })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "ai" })
+    for row in launcher_rows(s) {
+        assert row.entry.command != .Some(core.CommandID.QuickAI)
+        assert row.entry.command != .Some(core.CommandID.AiChat)
+    }
+    let _ = update_state(mut s, Msg.TabPressed)
+    assert s.palette.mode == core.PaletteMode.Clipboard && s.palette.query == "ai"
+}
+
+test "AI chat results go to their submitting conversation and retry excludes failures" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenAiChatWin)
+    let _ = update_state(mut s, Msg.AiChatInputChanged { text: "Where are my files?" })
+    let _ = update_state(mut s, Msg.AiChatSend)
+    let .Some(first) = s.chat_running else { assert false; return }
+    assert s.pending_actions.contains(OsAction.SendAiChat { conv_id: first })
+    let _ = update_state(mut s, Msg.AiChatNew)
+    complete_ai(mut s, JobKind.Chat, CmdResult { ok: true, output: "Open Finder." })
+    let .Some(answered) = s.ai_chats.conversation_view(first) else { assert false; return }
+    assert answered.messages.len() == 2u64 && answered.messages[1u64].content == "Open Finder."
+    let .Some(active) = s.ai_chats.active_conversation() else { assert false; return }
+    assert active.id != first && active.messages.is_empty()
+    let _ = update_state(mut s, Msg.AiChatInputChanged { text: "Now what?" })
+    let _ = update_state(mut s, Msg.AiChatSend)
+    complete_ai(mut s, JobKind.Chat, CmdResult { ok: false, output: "Timed out." })
+    assert s.chat_failure == .Some(active.id)
+    let _ = update_state(mut s, Msg.RetryChat)
+    assert s.chat_running == .Some(active.id) && s.chat_error.is_empty()
+    let .Some(retried) = s.ai_chats.active_conversation() else { assert false; return }
+    assert retried.messages.len() == 1u64 && retried.messages[0u64].role == core.ChatRole.User
+    let _ = update_state(mut s, Msg.StopJob { kind: JobKind.Chat })
+    complete_ai(mut s, JobKind.Chat, CmdResult { ok: true, output: "Late result" })
+    assert s.chat_running.is_none() && s.chat_error == "Generation stopped."
+    assert s.pending_actions.contains(OsAction.CancelJob { kind: JobKind.Chat })
+}
+
+test "AI requests use the provider format and isolate nonstandard endpoints" {
+    let cfg = core.AiConfig.defaults()
+    cfg.provider = core.AiProviderKind.Anthropic
+    cfg.base_url = core.ai_default_base_url(cfg.provider)
+    let messages = [core.ChatMessage { role: core.ChatRole.User, content: "Line 1\nLine 2" }]
+    let req = ai_request(cfg, messages)
+    assert req.anthropic && req.body.contains("max_tokens") && req.body.contains("Line 1\\nLine 2")
+    assert credential_account(cfg) == core.ai_keychain_account(cfg.provider)
+    cfg.base_url = "https://example.invalid/api"
+    assert credential_account(cfg) != core.ai_keychain_account(cfg.provider)
+    let anthropic = parse_ai_response(r#"{"content":[{"text":"A response"}]}"#, true)
+    let other = parse_ai_response(r#"{"choices":[{"message":{"content":"Another response"}}]}"#, false)
+    assert anthropic.ok && anthropic.output == "A response"
+    assert other.ok && other.output == "Another response"
+    assert !parse_ai_response("bad response", false).ok
+}
+
+test "script output filters on typing, copies only matches and never runs twice on Return" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    queue_script(mut s, "Build", "echo Done", "arg", core.CommandOutputMode.FullOutput)
+    assert s.command_busy && !primary_available(s)
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.is_empty()
+    complete_script(mut s, CmdResult { ok: true, output: "  SUCCESS 1\nfailed 2\nSuccess 3" })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "success" })
+    assert visible_command_output(s) == "  SUCCESS 1\nSuccess 3"
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions == [OsAction.CopyToPasteboard { text: "  SUCCESS 1\nSuccess 3" }]
+    let _ = update_state(mut s, Msg.QueryChanged { text: "missing" })
+    assert !primary_available(s)
+    let _ = update_state(mut s, Msg.RerunLastCommand)
+    assert s.command_busy && s.palette.query.is_empty()
+    let _ = update_state(mut s, Msg.StopJob { kind: JobKind.Script })
+    assert !s.command_busy && s.pending_actions.contains(OsAction.CancelJob { kind: JobKind.Script })
+}
+
+test "Quick AI never copies progress, stopped jobs, or stale answers" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.QueryChanged { text: "A question" })
+    let _ = update_state(mut s, Msg.TabPressed)
+    assert s.quick_ai_busy && !primary_available(s)
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.StopJob { kind: JobKind.Quick })
+    complete_ai(mut s, JobKind.Quick, CmdResult { ok: true, output: "stale" })
+    let _ = update_state(mut s, Msg.CopyQuickAi)
+    assert s.quick_ai_failed && s.pending_actions.len() == 1u64
+    let _ = update_state(mut s, Msg.RetryQuickAi)
+    assert s.quick_ai_busy && s.pending_actions.contains(OsAction.AskQuickAi { prompt: "A question" })
+    complete_ai(mut s, JobKind.Quick, CmdResult { ok: true, output: "Correct answer" })
+    assert primary_action_label(s) == "Copy Answer"
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.contains(OsAction.CopyToPasteboard { text: "Correct answer" })
+}
+
+priv fn draw_test_settings(s: BloodcastApp, mut v: ui.View<Msg>) {
+    draw_window(WinId.Settings, s, mut v)
+}
+
+test "routed Dock and menu switches respond to clicks and keyboard without changing each other" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenSettingsWin { tab: SettingsTab.General })
+    assert !s.palette_visible && s.show_settings_window
+    let w = ui.Scene.open<Msg>(768u64, 900.0, 640.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    let card = ui.key("window").child("settings_root").child("pane").child("preferences").child("set_detail").child("sg_icons")
+    let dock = card.child("dock").child("track")
+    let menu = card.child("menu").child("track")
+    let .Some(track) = w.rect_of(dock) else { assert false; return }
+    let x = track.x + 8.0
+    let y = track.y + track.h / 2.0
+    w.input_with(mut s, .Down { x, y }, draw_test_settings, test_palette_dispatch)
+    w.input_with(mut s, .Up { x, y }, draw_test_settings, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    assert s.settings.show_dock_icon && !s.settings.show_menu_bar_icon
+    w.input_with(mut s, .Focus { id: menu }, draw_test_settings, test_palette_dispatch)
+    w.input_with(mut s, .Key { key: .Enter }, draw_test_settings, test_palette_dispatch)
+    assert s.settings.show_dock_icon && s.settings.show_menu_bar_icon
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    let right = track.x + track.w - 23.0
+    w.input_with(mut s, .Down { x: right, y }, draw_test_settings, test_palette_dispatch)
+    w.input_with(mut s, .Up { x: right, y }, draw_test_settings, test_palette_dispatch)
+    assert !s.settings.show_dock_icon && s.settings.show_menu_bar_icon
+    w.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, draw_test_settings, test_palette_dispatch)
+    assert !s.show_settings_window && !s.quit_requested
+}
+
+test "file scanning preserves selection and discards stale results when disabled" {
+    let s = BloodcastApp.seeded("/Users/ada", "/cfg")
+    let _ = update_state(mut s, Msg.WarmBackgroundData)
+    assert s.indexing
+    let first = s.index_revision
+    let _ = update_state(mut s, Msg.ReindexFilesNow)
+    assert s.index_revision == first
+    s.files.add("/Users/ada/Documents/Plan.md", "Plan.md", false, 2i8)
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.FileSearch })
+    let fresh = fileindex.FileIndex.new()
+    fresh.add("/Users/ada/Documents/Agenda.md", "Agenda.md", false, 2i8)
+    fresh.add("/Users/ada/Documents/Plan.md", "Plan.md", false, 2i8)
+    assert install_index(mut s, IndexUpdate.Files { revision: first, files: move fresh })
+    assert s.palette.selection == 1u64
+    let _ = update_state(mut s, Msg.ReindexFilesNow)
+    let late = s.index_revision
+    let _ = update_state(mut s, Msg.ToggleFileSearch)
+    assert !s.indexing && s.files.len() == 0u64 && s.file_results.is_empty()
+    let _ = update_state(mut s, Msg.ReindexFilesNow)
+    assert !s.indexing
+    let _ = update_state(mut s, Msg.ToggleFileSearch)
+    assert s.indexing
+    assert !install_index(mut s, IndexUpdate.Files { revision: late, files: fileindex.FileIndex.new() })
+    assert s.indexing
+}
+
+test "file worker runs independently and stops when the launcher closes" {
+    provide { std.tasks.PoolTasks } {
+        let requests = std.sync.Channel.unbounded<IndexRequest>()
+        let ready = std.sync.Channel.unbounded<IndexUpdate>()
+        let received = false
+        scope {
+            let worker = fork {
+                provide { std.sys.MemFs } {
+                    try {
+                        std.sys.Fs.make_dir_all("/home/ada/Documents/node_modules")?
+                        std.sys.write_text("/home/ada/Documents/plan.md", "example")?
+                        std.sys.write_text("/home/ada/Documents/node_modules/ignored.js", "ignored")?
+                        index_worker("/home/ada", requests, ready)
+                        true
+                    } catch { std.sys.IoError { .. } => false }
+                }
+            }
+            let _ = requests.send(IndexRequest { revision: 7u64, files: true, apps: false })
+            if ready.recv_timeout(3_000_000_000u64) is .Ok(scan) && scan is .Files { revision, files } {
+                received = revision == 7u64 && files.len() == 1u64
+            }
+            requests.close()
+            assert std.tasks.Task.join_ok(move worker)
+        }
+        std.sync.Channel.release(move requests)
+        std.sync.Channel.release(move ready)
+        assert received
+    }
+}
+
+test "Apple Shortcuts are parsed as names and prevent repeated activation while running" {
+    let s = BloodcastApp.seeded("/Users/ada", "/cfg")
+    s.apple_shortcuts = shortcut_names("\n  Weekly Report  \n\n Café ☕\r\n")
+    rebuild_catalog(mut s)
+    assert s.apple_shortcuts.len() == 2u64 && s.apple_shortcuts[1u64] == "Café ☕"
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Weekly Report" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.running_shortcut
+    assert s.pending_actions.contains(OsAction.RunAppleShortcut { name: "Weekly Report" })
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Weekly Report" })
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.Activate)
+    assert !s.pending_actions.contains(OsAction.RunAppleShortcut { name: "Weekly Report" })
+    assert s.palette_visible
+}
+
+priv fn refresh_test_apps(mut s: BloodcastApp) needs { std.sys.Fs, std.r#test.Asserts } {
+    let _ = update_state(mut s, Msg.RefreshApplications)
+    let roots = app_directories(s.home_dir)
+    let entries = core.discover_apps(roots.view_of())
+    let revision = s.index_revision
+    assert install_index(mut s, IndexUpdate.Apps { revision, entries: move entries })
+    assert !s.refreshing_apps
+}
+
+test "installed apps update in an open query independently of File Search and stale actions close" {
+    provide { std.sys.MemFs } {
+        let s = BloodcastApp.seeded("/home/ada", "/cfg")
+        let _ = update_state(mut s, Msg.ToggleFileSearch)
+        assert !s.indexing
+        let _ = update_state(mut s, Msg.QueryChanged { text: "Photon Paint" })
+        refresh_test_apps(mut s)
+        assert s.installed_apps.is_empty()
+        std.sys.Fs.make_dir_all("/Applications/Creative/Photon Paint.app")?
+        std.sys.Fs.make_dir_all("/Applications/.staging/Invisible.app")?
+        std.sys.Fs.make_dir_all("/Applications/.Temp.app")?
+        std.sys.Fs.make_dir_all("/home/ada/Applications/Ocean.APP")?
+        std.sys.write_text("/Applications/Invalid.app", "file")?
+        refresh_test_apps(mut s)
+        assert !s.indexing && s.installed_apps.len() == 2u64
+        assert s.palette.query == "Photon Paint"
+        assert s.ranked_cache[0u64].entry.target == "/Applications/Creative/Photon Paint.app"
+        let _ = update_state(mut s, Msg.ToggleActionsMenu)
+        assert s.open_menu == OpenMenu.Actions
+        std.sys.Fs.rename("/Applications/Creative/Photon Paint.app", "/Applications/Creative/New Paint.app")?
+        refresh_test_apps(mut s)
+        assert s.open_menu == OpenMenu.None
+        let _ = update_state(mut s, Msg.QueryChanged { text: "New Paint" })
+        assert s.ranked_cache[0u64].entry.target == "/Applications/Creative/New Paint.app"
+        let _ = update_state(mut s, Msg.Activate)
+        assert s.pending_actions.contains(OsAction.OpenTarget { target: "/Applications/Creative/New Paint.app" })
+        let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+        std.sys.Fs.rename("/Applications/Creative/New Paint.app", "/home/ada/Removed.app")?
+        refresh_test_apps(mut s)
+        assert s.installed_apps.len() == 1u64 && s.installed_apps[0u64].name == "Ocean"
+    }
+}
+
+test "drafts survive blur and toggling while Settings returns to the item that was edited" {
+    let s = BloodcastApp.seeded("/Users/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenSettingsWin { tab: SettingsTab.Quicklinks })
+    let id = s.quicklinks.items[1u64].id
+    let _ = update_state(mut s, Msg.EditSettingsQuicklink { id: .Some(id) })
+    assert s.palette_visible && s.ql_edit_id == .Some(id) && s.settings_editor
+    let _ = update_state(mut s, Msg.QuicklinkDraftName { text: "Web search" })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    assert !s.palette_visible && s.palette.mode == core.PaletteMode.QuicklinkEditor
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    assert s.palette_visible && s.ql_draft_name == "Web search"
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    let _ = update_state(mut s, Msg.EditSettingsSnippet { id: .None })
+    assert s.palette_visible && s.palette.mode == core.PaletteMode.QuicklinkEditor
+    let _ = update_state(mut s, Msg.SaveQuicklinkDraft)
+    assert s.quicklinks.items[1u64].name == "Web search" && s.pending_actions.contains(OsAction.SaveQuicklinks)
+    assert !s.palette_visible && !s.settings_editor && s.bring_forward == .Some(WinId.Settings)
+    let first = s.snippets.snippets[0u64].id
+    let _ = update_state(mut s, Msg.EditSettingsSnippet { id: .Some(first) })
+    let _ = update_state(mut s, Msg.SnippetDraftName { text: "Cancelled" })
+    let _ = update_state(mut s, Msg.BackOrClear)
+    assert !s.palette_visible && !s.settings_editor
+    assert s.snippets.snippets[0u64].name != "Cancelled"
+    assert !s.pending_actions.contains(OsAction.SaveSnippets)
+}
+
+test "an argument prompt can be resumed but explicit cancel clears the answer" {
+    let s = BloodcastApp.seeded("/Users/ada", "/cfg")
+    let _ = update_state(mut s, Msg.QueryChanged { text: "gh" })
+    let _ = update_state(mut s, Msg.Activate)
+    let _ = update_state(mut s, Msg.ArgumentChanged { text: "project" })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    assert !s.palette_visible && s.prompt.is_some()
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    assert s.palette_visible && s.prompt_value == "project"
+    let _ = update_state(mut s, Msg.BackOrClear)
+    assert s.prompt.is_none() && s.prompt_value.is_empty() && s.palette.query == "gh"
+}
+
+test "Settings keyboard search finds preferences by feature and clears before closing" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenSettingsWin { tab: SettingsTab.Clipboard })
+    let w = ui.Scene.open<Msg>(768u64, 900.0, 640.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    w.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } }, draw_test_settings, test_palette_dispatch)
+    assert w.focused() == settings_search_id()
+    w.input_with(mut s, .Commit { text: "menu bar icon" }, draw_test_settings, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    assert s.settings_tab == SettingsTab.General && s.settings_query == "menu bar icon"
+    w.input_with(mut s, .Key { key: .Escape }, draw_test_settings, test_palette_dispatch)
+    assert s.settings_query.is_empty() && s.show_settings_window
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    w.input_with(mut s, .Key { key: .Down }, draw_test_settings, test_palette_dispatch)
+    assert s.settings_tab == SettingsTab.Appearance
+    assert matching_settings("dock").len() == 1u64
+    assert matching_settings("app refresh").contains(SettingsTab.Launcher)
+    assert matching_settings("excluded apps").contains(SettingsTab.Clipboard)
+    assert matching_settings("not a real setting").is_empty()
+    assert core.hotkey_display("option+space") == "⌥ Space"
+    assert core.hotkey_display("Hyper+S") == "⌃⌥⇧⌘S"
+}
+
+test "Settings, Notes and Chat layouts pass contrast and layout checks in both themes" {
+    provide { ui.WindowHost } {
+        let s = BloodcastApp.seeded("/Users/ada", "/cfg")
+        s.show_settings_window = true
+        s.show_notes_window = true
+        s.show_ai_window = true
+        s.watching_apps = true
+        let id = s.ai_chats.start_conversation("How do I search for recently installed apps?", "Local", 10u64)
+        s.ai_chats.append_message(id, core.ChatRole.User, "Where is the new app?", 10u64)
+        s.ai_chats.append_message(id, core.ChatRole.Assistant, "Type its name in Bloodcast. New apps appear automatically. You can also refresh the list in Settings.", 11u64)
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+        for pass in 0u64..2u64 {
+            let dark = pass == 0u64
+            s.settings.appearance = if dark { core.AppearanceMode.Dark } else { core.AppearanceMode.Light }
+            for tab in matching_settings("") {
+                s.settings_tab = tab
+                runner.invalidate_all()
+                runner.wake_now()
+                assert runner.next(mut s, describe_shell, draw_window, on_message)
+                assert_accessible_frame(mut runner, WinId.Settings, dark)
+            }
+            assert_accessible_frame(mut runner, WinId.Notes, dark)
+            assert_accessible_frame(mut runner, WinId.AiChat, dark)
+        }
+    }
+}
+
+priv fn sample_calendar() -> str {
+    let events: Vec<core.CalendarEvent> = [
+        core.CalendarEvent {
+            id: "1", title: "Breakfast", calendar_name: "Home", start_label: "Today, 9 AM",
+            end_label: "Today, 10 AM", location: "Kitchen", meeting_url: "https://example.com/zoom.us/1",
+            notes: "No meeting link", is_all_day: false
+        }
+        core.CalendarEvent {
+            id: "2", title: "Quarterly planning", calendar_name: "Work", start_label: "Tomorrow, 9 AM",
+            end_label: "Tomorrow, 10 AM", location: "Room A", meeting_url: "",
+            notes: "Company notes\n\tJoin here: <https://us02web.zoom.us/j/321?pwd=abc>", is_all_day: false
+        }
+    ]
+    std.json.encode(events)
+}
+
+test "Join Next Meeting waits for fresh calendar results and ignores ordinary events" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = trigger_command(mut s, core.CommandID.JoinNextMeeting, "")
+    assert s.palette.mode == core.PaletteMode.Schedule && s.join_on_load
+    assert s.pending_actions.contains(OsAction.RefreshCalendar)
+    complete_calendar(mut s, true, sample_calendar())
+    assert !s.palette_visible && !s.join_on_load
+    assert s.calendar.events.len() == 2u64
+    assert s.calendar.events[0u64].meeting_url.is_empty() && s.calendar.events[1u64].notes.is_empty()
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "https://us02web.zoom.us/j/321?pwd=abc" })
+    let _ = update_state(mut s, Msg.ExpireSchedule)
+    assert s.calendar.events.is_empty()
+}
+
+test "no surprise meeting launch after typing, dismissing, or denied access" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = trigger_command(mut s, core.CommandID.JoinNextMeeting, "")
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Room A" })
+    complete_calendar(mut s, true, sample_calendar())
+    assert s.palette_visible && current_row_count(s) == 1u64 && primary_action_label(s) == "Join Meeting"
+    assert !s.pending_actions.contains(OsAction.OpenTarget { target: "https://us02web.zoom.us/j/321?pwd=abc" })
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.RefreshResults })
+    complete_calendar(mut s, false, "calendar_denied")
+    assert s.calendar_state == LoadState.Denied && s.calendar.events.is_empty()
+    let _ = update_state(mut s, Msg.RefreshResults)
+    complete_calendar(mut s, true, "bad json")
+    assert s.calendar_state == LoadState.Failed
+    let _ = update_state(mut s, Msg.RefreshResults)
+    let _ = update_state(mut s, Msg.Dismiss)
+    assert s.pending_actions.contains(OsAction.CancelJob { kind: JobKind.Calendar })
+    complete_calendar(mut s, true, sample_calendar())
+    assert s.calendar_state == LoadState.Idle && s.calendar.events.is_empty()
+}
+
+test "window and menu results filter by title or path and activate the original native token" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let raw = r#"[{"token":45,"title":"Open","detail":"File","app_path":""},{"token":81,"title":"Open","detail":"Bookmarks › Folder","app_path":""}]"#
+    let _ = trigger_command(mut s, core.CommandID.SearchMenuItems, "")
+    assert s.pending_actions.contains(OsAction.ReadAccess { mode: 2u64 })
+    assert !primary_available(s)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Bookmarks" })
+    complete_access(mut s, 1u64, 1u64, raw)
+    assert s.access_state == LoadState.Loading
+    complete_access(mut s, 2u64, 1u64, raw)
+    assert current_row_count(s) == 1u64 && primary_available(s)
+    let _ = update_state(mut s, Msg.Activate)
+    assert !s.palette_visible && s.access_items.is_empty()
+    assert s.pending_actions.contains(OsAction.ActivateAccess { mode: 2u64, token: 81u64 })
+    assert !s.pending_actions.contains(OsAction.CancelAccess { mode: 2u64 })
+}
+
+test "window search handles denied access, refresh, failures and cancellation" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = trigger_command(mut s, core.CommandID.SwitchWindows, "")
+    complete_access(mut s, 1u64, 2u64, "")
+    assert s.access_state == LoadState.Denied
+    assert build_contextual_actions(s)[0u64].kind == MenuActionKind.RefreshResults
+    let _ = update_state(mut s, Msg.RefreshResults)
+    complete_access(mut s, 1u64, 1u64, "malformed")
+    assert s.access_state == LoadState.Failed
+    let _ = update_state(mut s, Msg.RefreshResults)
+    let _ = update_state(mut s, Msg.BackOrClear)
+    assert s.pending_actions.contains(OsAction.CancelAccess { mode: 1u64 })
+    assert s.access_state == LoadState.Idle
+}
+
+test "dictionary cancels stale lookups, copies definitions and opens an encoded fallback" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = trigger_command(mut s, core.CommandID.DefineWord, "world")
+    assert !primary_available(s) && s.pending_actions.contains(OsAction.LookupDictionary { word: "world" })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "hello" })
+    assert s.pending_actions.contains(OsAction.CancelJob { kind: JobKind.Dictionary })
+    complete_dictionary(mut s, true, "late reply")
+    assert s.dict_result.is_empty()
+    let _ = update_state(mut s, Msg.Activate)
+    complete_dictionary(mut s, true, "A greeting")
+    assert primary_action_label(s) == "Copy Definition"
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.contains(OsAction.CopyToPasteboard { text: "A greeting" })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "abc & 123" })
+    let _ = update_state(mut s, Msg.Activate)
+    complete_dictionary(mut s, false, "dictionary_missing")
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "dict://abc%20%26%20123" })
+}
+
+test "Hyper Key distinguishes Accessibility, Caps Lock input monitoring and startup failure" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.SetHyperKey { source: core.HyperKeySource.CapsLock })
+    assert hyper_status(s) == "Needs Accessibility"
+    s.hyper_key_trusted = true
+    assert hyper_status(s) == "Needs Input Monitoring"
+    let _ = update_state(mut s, Msg.OpenInputMonitoring)
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent" })
+    let _ = update_state(mut s, Msg.SetHyperKey { source: core.HyperKeySource.RightShift })
+    assert !needs_input_monitoring(s) && hyper_status(s) == "Unavailable"
+    s.hyper_key_active = true
+    assert hyper_status(s).starts_with("Active")
+    let _ = update_state(mut s, Msg.SetHyperKey { source: core.HyperKeySource.Disabled })
+    assert hyper_status(s) == "Off"
+}
+
+test "settings validate arrangements and confirm destructive changes without accidental saves" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenSettingsWin { tab: SettingsTab.WindowManagement })
+    let layout = s.layouts.layouts[0u64].id
+    let room = s.rooms.rooms[0u64].id
+    let _ = update_state(mut s, Msg.AddSplitLayout)
+    assert !s.layout_feedback.is_empty() && !s.pending_actions.contains(OsAction.SaveLayouts)
+    let _ = update_state(mut s, Msg.LayoutDraftName { text: "Working" })
+    let _ = update_state(mut s, Msg.LayoutDraftApp1 { text: "Notes" })
+    let _ = update_state(mut s, Msg.LayoutDraftApp2 { text: "  notes " })
+    let _ = update_state(mut s, Msg.AddFocusRoom)
+    assert !s.layout_feedback.is_empty() && !s.pending_actions.contains(OsAction.SaveRooms)
+    let _ = update_state(mut s, Msg.DeleteLayout { id: layout })
+    assert s.layouts.find_by_id(layout).is_some() && s.settings_dialog.is_some()
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: false })
+    assert s.layouts.find_by_id(layout).is_some() && !s.pending_actions.contains(OsAction.SaveLayouts)
+    let _ = update_state(mut s, Msg.DeleteRoom { id: room })
+    assert s.rooms.find_by_id(room).is_some()
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: true })
+    assert s.rooms.find_by_id(room).is_none() && s.pending_actions.contains(OsAction.SaveRooms)
+    s.usage.insert("old command", 3u64)
+    let _ = update_state(mut s, Msg.ResetLearnedRanking)
+    assert s.usage.len() == 1u64 && s.settings_dialog.is_some()
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: true })
+    assert s.usage.len() == 0u64 && s.pending_actions.contains(OsAction.SaveUsage)
+}
+
+test "layout actions resolve exact installed apps before making any changes" {
+    provide { std.sys.MemFs } {
+        let s = BloodcastApp.seeded("/home/ada", "/cfg")
+        std.sys.Fs.make_dir_all("/Applications/Utilities/Terminal.app")?
+        refresh_test_apps(mut s)
+        let slots = s.layouts.layouts[0u64].slots.view_of()
+        assert arrangement_paths(s.installed_apps.view_of(), slots).is_none()
+        std.sys.Fs.make_dir_all("/Applications/Safari.app")?
+        refresh_test_apps(mut s)
+        let .Some(paths) = arrangement_paths(s.installed_apps.view_of(), s.layouts.layouts[0u64].slots.view_of()) else { assert false; return }
+        assert paths.len() == 2u64 && paths[0u64] == "/Applications/Utilities/Terminal.app" && paths[1u64] == "/Applications/Safari.app"
+        let duplicates = [
+            core.LayoutSlot { app_name: "Terminal.app", command: core.WindowCommandID.LeftHalf },
+            core.LayoutSlot { app_name: "terminal", command: core.WindowCommandID.RightHalf }
+        ]
+        assert arrangement_paths(s.installed_apps.view_of(), duplicates).is_none()
+    }
+}
+
+test "layouts tile on one display and Restore is only available with original window history" {
+    let screen = core.WindowRect { x: -1200, y: 32, w: 1200, h: 900 }
+    let main = core.WindowRect { x: 0, y: 34, w: 1800, h: 1100 }
+    let left = core.WindowRect { x: -950, y: 52, w: 610, h: 480 }
+    let right = core.WindowRect { x: 200, y: 100, w: 700, h: 650 }
+    let a = WindowAction { mode: 2u64, commands: [core.WindowCommandID.LeftHalf, core.WindowCommandID.RightHalf], paths: [] }
+    let data = WindowMeasurements { screens: [main, screen], windows: [
+        MeasuredWindow { current: left, original: left, can_restore: false }
+        MeasuredWindow { current: right, original: right, can_restore: false }
+    ] }
+    assert window_placements(a, "[]", 0).is_none()
+    let .Some(encoded) = window_placements(a, std.json.encode(data), 8) else { assert false; return }
+    let result = std.json.decode<Vec<WindowPlacement>>(encoded)?
+    assert result.len() == 2u64 && result[0u64].x == -1192 && result[1u64].x < 0
+    assert result[1u64].x + result[1u64].w == -8 && !result[0u64].restore
+    let restore = single_window(core.WindowCommandID.Restore)
+    let initial = WindowMeasurements { screens: [screen, main], windows: [
+        MeasuredWindow { current: right, original: left, can_restore: false }
+    ] }
+    assert window_placements(restore, std.json.encode(initial), 8).is_none()
+    let later = WindowMeasurements { screens: [screen, main], windows: [
+        MeasuredWindow { current: right, original: left, can_restore: true }
+    ] }
+    let .Some(payload) = window_placements(restore, std.json.encode(later), 8) else { assert false; return }
+    let saved = std.json.decode<Vec<WindowPlacement>>(payload)?
+    assert saved[0u64].restore && saved[0u64].x == left.x && saved[0u64].w == left.w
+}
+
+test "room badge is only saved after the native operation completes successfully" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let id = s.rooms.rooms[0u64].id
+    let _ = update_state(mut s, Msg.EnterRoom { id })
+    assert s.rooms.active_room_id.is_none() && !s.pending_actions.contains(OsAction.SaveRooms)
+    s.window_action = .Some(WindowAction { mode: 3u64, room_id: .Some(id), commands: [], paths: [] })
+    assert !finish_window_action(mut s, 6u64).is_empty()
+    assert s.rooms.active_room_id.is_none() && !s.pending_actions.contains(OsAction.SaveRooms)
+    s.window_action = .Some(WindowAction { mode: 3u64, room_id: .Some(id), commands: [], paths: [] })
+    assert finish_window_action(mut s, 2u64) == "Room ready"
+    assert s.rooms.active_room_id == .Some(id) && s.pending_actions.contains(OsAction.SaveRooms)
+}
+
+test "Quick Look browses files with arrows and Escape keeps the selected item and search" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    s.files.add("/home/ada/Documents/report-a.pdf", "report-a.pdf", false, 2i8)
+    s.files.add("/home/ada/Documents/report-b.pdf", "report-b.pdf", false, 2i8)
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.FileSearch })
+    let w = focused_palette(mut s)
+    send_input(mut w, mut s, .Commit { text: "report" })
+    let cmd = ui.Mods { cmd: true }
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'y' }, mods: cmd })
+    assert !s.preview_path.is_empty() && is_preview_selection(s)
+    let first = s.preview_path.clone()
+    send_input(mut w, mut s, .Key { key: .Down })
+    assert s.preview_path != first && is_preview_selection(s)
+    assert w.rect_of(draft_host_id().child("preview").child("content")).is_some()
+    send_input(mut w, mut s, .Key { key: .Escape })
+    assert s.preview_path.is_empty() && s.palette.query == "report" && s.palette.selection == 1u64
+    assert s.palette_visible && w.focused() == search_field_id()
+    send_input(mut w, mut s, .Key { key: .Char { ch: 'y' }, mods: cmd })
+    assert !s.preview_path.is_empty()
+    send_input(mut w, mut s, .Commit { text: "-c" })
+    assert s.preview_path.is_empty() && s.file_results.is_empty()
+}
+
+test "Quick Look and Actions never switch files silently on refresh" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    s.files.add("/home/ada/Documents/roadmap.pdf", "roadmap.pdf", false, 2i8)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "roadmap" })
+    let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.QuickLook })
+    assert s.preview_path == "/home/ada/Documents/roadmap.pdf"
+    let _ = update_state(mut s, Msg.ToggleActionsMenu)
+    let _ = update_state(mut s, Msg.ReindexFilesNow)
+    let revision = s.index_revision
+    let files = fileindex.FileIndex.new()
+    files.add("/home/ada/Documents/roadmap.jpg", "roadmap.jpg", false, 2i8)
+    assert install_index(mut s, IndexUpdate.Files { revision, files: move files })
+    assert s.preview_path.is_empty() && s.open_menu == OpenMenu.None
+    assert s.palette.query == "roadmap"
+}
+
+test "a suspended binding editor still receives the global summon key inside its modal scope" {
+    for kind in [MenuActionKind.SetAlias, MenuActionKind.SetHotkey] {
+        let s = BloodcastApp.seeded("/Users/alice", "/cfg")
+        let _ = update_state(mut s, Msg.RunMenuAction { kind })
+        let _ = update_state(mut s, Msg.MenuQueryChanged { text: "draft" })
+        let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+        let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+        assert !s.palette_visible && editing_binding(s)
+        let w = focused_palette(mut s)
+        send_input(mut w, mut s, .Key { key: .Hotkey { id: 1u32 } })
+        assert s.palette_visible && editing_binding(s) && s.menu_query == "draft"
+        assert w.focused() == palette_focus_id(s)
+    }
+}
+
+test "global shortcuts follow the frontmost app even when a visible launcher lost focus" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    s.settings.hide_on_blur = false
+    let _ = s.settings.set_app_hotkey(core.AppHotkey {
+        entry_id: "window-command:left-half", name: "Left Half", target: "", shortcut: "Hyper+L"
+    })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "unsubmitted" })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    s.needs_target_capture = false
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    assert s.palette_visible && s.bring_forward == .Some(WinId.Palette) && s.needs_target_capture
+    assert s.palette.query == "unsubmitted"
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    s.needs_target_capture = false
+    let _ = update_state(mut s, Msg.RunAppHotkey { slot: 0u64 })
+    assert !s.palette_visible && s.needs_target_capture
+    assert s.pending_actions.contains(OsAction.RunWindowCommand { cmd: core.WindowCommandID.LeftHalf })
+}
+
+test "global app shortcuts launch without replacing a suspended draft or its parent" {
+    provide { std.sys.MemFs } {
+        let s = BloodcastApp.seeded("/home/ada", "/cfg")
+        std.sys.Fs.make_dir_all("/Applications/Reader.app")?
+        refresh_test_apps(mut s)
+        let _ = s.settings.set_app_hotkey(core.AppHotkey { entry_id: "app:/Applications/Reader.app", name: "Reader", target: "/Applications/Reader.app", shortcut: "Hyper+R" })
+        let _ = s.settings.set_app_hotkey(core.AppHotkey { entry_id: "custom:project", name: "Project", target: "file:///tmp/My%20File", shortcut: "Hyper+P" })
+        let _ = s.settings.set_app_hotkey(core.AppHotkey { entry_id: "command:clipboard-history", name: "Clipboard", target: "", shortcut: "Hyper+C" })
+        let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Snippets })
+        let _ = update_state(mut s, Msg.RunMenuAction { kind: MenuActionKind.NewSnippet })
+        let _ = update_state(mut s, Msg.SnippetDraftText { text: "Keep me\non two lines" })
+        let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+        let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+        assert !s.palette_visible
+        s.pending_actions.clear()
+        let _ = update_state(mut s, Msg.RunAppHotkey { slot: 0u64 })
+        assert s.pending_actions.contains(OsAction.OpenTarget { target: "/Applications/Reader.app" })
+        assert !s.palette_visible && s.palette.mode == core.PaletteMode.SnippetEditor
+        let _ = update_state(mut s, Msg.RunAppHotkey { slot: 1u64 })
+        assert s.pending_actions.contains(OsAction.OpenTarget { target: "/tmp/My File" })
+        assert !s.palette_visible && s.palette.mode == core.PaletteMode.SnippetEditor
+        let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+        assert s.palette_visible && s.snip_draft_text == "Keep me\non two lines"
+        let _ = update_state(mut s, Msg.RunAppHotkey { slot: 2u64 })
+        assert s.palette.mode == core.PaletteMode.SnippetEditor && s.palette.status_message.contains("draft")
+        let _ = update_state(mut s, Msg.BackOrClear)
+        assert s.palette.mode == core.PaletteMode.Snippets
+    }
+}
+
+test "snippet keywords respect aliases and edits update the effective keyword" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let first = s.quicklinks.items[0u64].id
+    s.settings.set_alias("quicklink:${first}", "docs")
+    open_snippet_editor(mut s, .None)
+    s.snip_draft_name = "Project"
+    s.snip_draft_text = "Example"
+    s.snip_draft_keyword = " DOCS "
+    let _ = update_state(mut s, Msg.SaveSnippetDraft)
+    assert s.palette.status_message.contains("Already used")
+    assert s.palette.mode == core.PaletteMode.SnippetEditor && !s.pending_actions.contains(OsAction.SaveSnippets)
+    let id = s.snippets.next_id
+    s.snip_draft_keyword = ";project"
+    let _ = update_state(mut s, Msg.SaveSnippetDraft)
+    let entry = "snippet:${id}"
+    s.settings.set_alias(entry, ";notes")
+    open_snippet_editor(mut s, .Some(id))
+    assert s.snip_draft_keyword == ";notes"
+    let _ = update_state(mut s, Msg.SaveSnippetDraft)
+    let .Some(saved) = s.snippets.find_by_id(id) else { assert false; return }
+    assert saved.keyword == ";notes" && s.settings.aliases.lookup(entry).is_none()
+    assert s.pending_actions.contains(OsAction.SaveSettings)
+}
+
+test "ambiguous imported quicklink aliases never dispatch a query to the wrong service" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = s.quicklinks.add("Docs A", "https://a.example/?q={query}", "docs")
+    let _ = s.quicklinks.add("Docs B", "https://b.example/?q={query}", "DOCS")
+    rebuild_catalog(mut s)
+    let _ = update_state(mut s, Msg.QueryChanged { text: "docs private" })
+    let _ = update_state(mut s, Msg.Activate)
+    assert s.palette_visible && s.prompt.is_some() && s.prompt_value.is_empty()
+    for action in s.pending_actions {
+        if action is OsAction.OpenTarget { target: _ } { assert false }
+    }
+}
+
+test "refocusing an always visible palette refreshes the source for paste and window actions" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    s.settings.hide_on_blur = false
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    s.needs_target_capture = false
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: false })
+    assert s.palette_visible && !s.needs_target_capture
+    let _ = update_state(mut s, Msg.PaletteWindowChanged { focused: true })
+    assert s.palette_visible && s.needs_target_capture
+}
+
+test "quicklink edits respect active alias overrides and cannot accidentally route to another service" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let count = s.quicklinks.items.len()
+    let first = s.quicklinks.items[0u64].id
+    let entry = "quicklink:${first}"
+    s.settings.set_alias(entry, "work")
+    open_quicklink_editor(mut s, .None)
+    s.ql_draft_name = "Work Search"
+    s.ql_draft_link = "https://example.org/?q={query}"
+    s.ql_draft_alias = "WORK"
+    let _ = update_state(mut s, Msg.SaveQuicklinkDraft)
+    assert s.palette.mode == core.PaletteMode.QuicklinkEditor
+    assert s.palette.status_message.contains("Already used")
+    assert s.quicklinks.items.len() == count && !s.pending_actions.contains(OsAction.SaveQuicklinks)
+    let _ = update_state(mut s, Msg.BackOrClear)
+    open_quicklink_editor(mut s, .Some(first))
+    assert s.ql_draft_alias == "work"
+    s.ql_draft_alias = "work2"
+    let _ = update_state(mut s, Msg.SaveQuicklinkDraft)
+    assert s.quicklinks.items[0u64].alias == "work2" && s.settings.aliases.lookup(entry).is_none()
+    assert s.pending_actions.contains(OsAction.SaveSettings) && s.pending_actions.contains(OsAction.SaveQuicklinks)
+}
+
+test "hotkeys normalize URLs and home paths and retain old bindings after slot changes" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    for query in ["example.com", "~/Documents"] {
+        let _ = update_state(mut s, Msg.AppHotkeyDraftTarget { text: query.clone() })
+        let _ = update_state(mut s, Msg.AppHotkeyDraftKey { text: if query == "example.com" { "E" } else { "D" } })
+        let _ = update_state(mut s, Msg.SaveAppHotkeyDraft)
+    }
+    assert s.settings.app_hotkeys.len() == 2u64
+    assert s.settings.app_hotkeys[0u64].target == "https://example.com"
+    assert s.settings.app_hotkeys[1u64].target == "/home/ada/Documents"
+    let previous = s.settings.app_hotkeys.clone()
+    let _ = update_state(mut s, Msg.RunAppHotkey { slot: 0u64 })
+    let _ = update_state(mut s, Msg.RemoveAppHotkey { entry_id: "custom:example.com" })
+    assert unchanged_shortcut(previous.view_of(), s.settings.app_hotkeys[0u64])
+    s.settings.app_hotkeys[0u64].target = "~/Documents"
+    let _ = update_state(mut s, Msg.RunAppHotkey { slot: 0u64 })
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "https://example.com" })
+    assert s.pending_actions.contains(OsAction.OpenTarget { target: "/home/ada/Documents" })
+    s.settings.app_hotkeys[0u64].shortcut = "Hyper+J"
+    assert !unchanged_shortcut(previous.view_of(), s.settings.app_hotkeys[0u64])
+}
+
+test "switching from menu search to window search by hotkey cancels only the old lookup" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = s.settings.set_app_hotkey(core.AppHotkey {
+        entry_id: "command:switch-windows", name: "Switch Windows", target: "", shortcut: "Hyper+W"
+    })
+    let _ = trigger_command(mut s, core.CommandID.SearchMenuItems, "")
+    s.pending_actions.clear()
+    let _ = update_state(mut s, Msg.RunAppHotkey { slot: 0u64 })
+    assert s.palette.mode == core.PaletteMode.WindowSwitcher && s.access_state == LoadState.Loading
+    assert s.pending_actions.contains(OsAction.CancelAccess { mode: 2u64 })
+    assert s.pending_actions.contains(OsAction.ReadAccess { mode: 1u64 })
+    assert !s.pending_actions.contains(OsAction.CancelAccess { mode: 1u64 })
+}
+
+test "exact dotted app names beat guessed websites and explicit web addresses still open" {
+    provide { std.sys.MemFs } {
+        let s = BloodcastApp.seeded("/home/ada", "/cfg")
+        std.sys.Fs.make_dir_all("/Applications/draw.io.app")?
+        refresh_test_apps(mut s)
+        let _ = update_state(mut s, Msg.QueryChanged { text: "Draw.io" })
+        assert s.ranked_cache[0u64].entry.target == "/Applications/draw.io.app"
+        let _ = update_state(mut s, Msg.QueryChanged { text: "https://draw.io" })
+        assert s.ranked_cache[0u64].entry.target == "https://draw.io"
+    }
+}
+
+test "Settings preferences open by keyboard, switch with arrows and close before the window" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenSettingsWin { tab: SettingsTab.General })
+    let w = ui.Scene.open<Msg>(768u64, 680.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    let card = ui.key("window").child("settings_root").child("pane").child("preferences").child("set_detail").child("sg_icons")
+    let escape = card.child("escape").child("header").child("toggle")
+    w.input_with(mut s, .Focus { id: escape }, draw_test_settings, test_palette_dispatch)
+    w.input_with(mut s, .Key { key: .Enter }, draw_test_settings, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    assert s.settings_picker == PreferencePicker.EscapeKey
+    w.input_with(mut s, .Key { key: .Down }, draw_test_settings, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    assert w.focused() == card.child("escape").child("choices").child("item_0")
+    w.input_with(mut s, .Key { key: .Down }, draw_test_settings, test_palette_dispatch)
+    w.input_with(mut s, .Key { key: .Enter }, draw_test_settings, test_palette_dispatch)
+    assert s.settings_picker == PreferencePicker.None
+    assert s.settings.escape_behavior == core.EscapeBehavior.CloseAndPopToRoot
+    assert w.focused() == escape
+    assert s.pending_actions.contains(OsAction.SaveSettings)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    let hyper = card.child("hyper").child("header").child("toggle")
+    w.input_with(mut s, .Focus { id: hyper }, draw_test_settings, test_palette_dispatch)
+    w.input_with(mut s, .Key { key: .Enter }, draw_test_settings, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_settings)
+    assert s.settings_picker == PreferencePicker.Hyper
+    w.input_with(mut s, .Key { key: .Escape }, draw_test_settings, test_palette_dispatch)
+    assert s.settings_picker == PreferencePicker.None
+    assert s.show_settings_window
+    w.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw_test_settings, test_palette_dispatch)
+    assert w.focused() == settings_search_id()
+    w.input_with(mut s, .Commit { text: "launcher" }, draw_test_settings, test_palette_dispatch)
+    assert s.settings_tab == SettingsTab.Launcher
+    assert matching_settings("Windows")[0u64] == SettingsTab.WindowManagement
+    let _ = update_state(mut s, Msg.CloseSettingsWin)
+    let _ = update_state(mut s, Msg.TogglePaletteVisibility)
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Clipboard })
+    let _ = update_state(mut s, Msg.ToggleActionsMenu)
+    let _ = update_state(mut s, Msg.BackOrClear)
+    assert s.palette_visible && s.palette.mode == core.PaletteMode.Clipboard
+    let _ = update_state(mut s, Msg.BackOrClear)
+    assert !s.palette_visible && s.palette.mode == core.PaletteMode.Launcher
+}
+
+test "reducing clipboard limits confirms only real losses and preserves pinned records" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = s.clipboard.record("Keep me", "Notes", 0u64)
+    let keep = s.clipboard.items[0u64].id
+    assert s.clipboard.toggle_pin(keep)
+    for i in 1u64..30u64 { let _ = s.clipboard.record("Item #${i}", "Notes", i) }
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.Clipboard })
+    let _ = update_state(mut s, Msg.SetClipboardLimit { limit: 25u64 })
+    assert s.settings_dialog.is_some() && s.clipboard.items.len() == 30u64
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: false })
+    assert s.settings.clipboard_history_limit == 200u64 && s.clipboard.items.len() == 30u64
+    let _ = update_state(mut s, Msg.SetClipboardLimit { limit: 25u64 })
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: true })
+    assert s.settings.clipboard_history_limit == 25u64 && s.clipboard.items.len() == 25u64
+    assert s.clip_results.len() == 25u64
+    assert s.clipboard.items[24u64].id == keep && s.clipboard.items[24u64].pinned
+    assert s.pending_actions.contains(OsAction.SaveSettings) && s.pending_actions.contains(OsAction.SaveClipboard)
+    let _ = update_state(mut s, Msg.SetClipboardLimit { limit: 50u64 })
+    assert s.settings_dialog.is_none() && s.clipboard.max_items == 50u64
+}
+
+priv fn draw_test_notes(s: BloodcastApp, mut v: ui.View<Msg>) {
+    draw_window(WinId.Notes, s, mut v)
+}
+
+priv fn draw_test_chat(s: BloodcastApp, mut v: ui.View<Msg>) {
+    draw_window(WinId.AiChat, s, mut v)
+}
+
+test "Notes search filters bodies and moves the keyboard cursor without changing the editor before Return" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenNotesWin)
+    let old = s.active_note_id
+    let _ = s.notes.create("Planning\nBluejay requirements", 1u64)
+    let last = s.notes.create("Roadmap\nBluejay milestones", 2u64)
+    let w = ui.Scene.open<Msg>(512u64, 400.0, 260.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_notes)
+    w.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } }, draw_test_notes, test_palette_dispatch)
+    assert w.focused() == document_search_id(WinId.Notes)
+    w.input_with(mut s, .Commit { text: "bluejay" }, draw_test_notes, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_notes)
+    assert document_rows(s, WinId.Notes).len() == 2u64
+    w.input_with(mut s, .Key { key: .Down }, draw_test_notes, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_notes)
+    assert s.note_list.cursor == .Some(1u64) && s.active_note_id == old
+    w.input_with(mut s, .Key { key: .Enter }, draw_test_notes, test_palette_dispatch)
+    assert s.active_note_id == .Some(last) && s.note_list.query.is_empty()
+    assert w.focused() == note_text_id()
+}
+
+test "Chat search includes message content, preserves separate drafts and copies only from the visible conversation" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let _ = update_state(mut s, Msg.OpenAiChatWin)
+    let first = s.ai_chats.start_conversation("First", "Local", 10u64)
+    s.ai_chats.append_message(first, core.ChatRole.Assistant, "The meeting is in Portland.", 11u64)
+    let _ = update_state(mut s, Msg.AiChatInputChanged { text: "Unsent in first" })
+    let _ = update_state(mut s, Msg.AiChatNew)
+    let .Some(second) = s.ai_chats.active_id else { assert false; return }
+    assert s.ai_chat_input.is_empty() && first != second
+    let _ = update_state(mut s, Msg.AiChatInputChanged { text: "Unsent in second" })
+    let _ = update_state(mut s, Msg.CopyChatMessage { id: first, index: 0u64 })
+    let copy = OsAction.CopyToPasteboard { text: "The meeting is in Portland." }
+    assert !s.pending_actions.contains(copy)
+    let w = ui.Scene.open<Msg>(512u64, 640.0, 420.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_chat)
+    w.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true } }, draw_test_chat, test_palette_dispatch)
+    assert w.focused() == document_search_id(WinId.AiChat)
+    w.input_with(mut s, .Commit { text: "portland" }, draw_test_chat, test_palette_dispatch)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_chat)
+    assert document_rows(s, WinId.AiChat).len() == 1u64
+    w.input_with(mut s, .Key { key: .Enter }, draw_test_chat, test_palette_dispatch)
+    assert s.ai_chats.active_id == .Some(first) && s.ai_chat_input == "Unsent in first"
+    assert w.focused() == chat_input_id()
+    let _ = update_state(mut s, Msg.CopyChatMessage { id: first, index: 0u64 })
+    assert s.pending_actions.contains(copy)
+    let _ = update_state(mut s, Msg.AiChatSelect { id: second })
+    assert s.ai_chat_input == "Unsent in second"
+    let _ = update_state(mut s, Msg.AiChatDelete { id: second })
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.AiChat, accept: true })
+    assert s.ai_chats.active_id == .Some(first) && s.ai_chat_input == "Unsent in first"
+}
+
+test "Quick Look receives a directory URL without altering the selected path" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    s.files.add("/home/ada/Documents/Blueprints", "Blueprints", true, 2i8)
+    let _ = update_state(mut s, Msg.OpenMode { mode: core.PaletteMode.FileSearch })
+    let _ = update_state(mut s, Msg.QueryChanged { text: "Blueprints" })
+    toggle_preview(mut s)
+    assert s.preview_path == "/home/ada/Documents/Blueprints"
+    assert native_preview_path(s) == "/home/ada/Documents/Blueprints/"
+}
+
+test "system jobs never guess on failed reads, preserve microphone level and separate lock from display sleep" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    assert system_process(core.SystemActionID.LockScreen).is_none()
+    let .Some(display) = system_process(core.SystemActionID.SleepDisplays) else { assert false; return }
+    assert display.power && display.argument == "displaysleepnow"
+    assert core.reserved_hotkey(core.parse_hotkey("Control+Command+Q")).is_some()
+    assert core.reserved_hotkey(core.parse_hotkey("Hyper+Q")).is_none()
+    assert system_followup(mut s, SystemRead.OutputUp, "missing value").is_none()
+    assert system_followup(mut s, SystemRead.Muted, "unavailable").is_none()
+    assert system_followup(mut s, SystemRead.Input, "unsupported").is_none()
+    assert system_followup(mut s, SystemRead.Input, "101").is_none()
+    let .Some(up) = system_followup(mut s, SystemRead.OutputUp, "37") else { assert false; return }
+    assert up.argument == "set volume output volume 40"
+    let .Some(off) = system_followup(mut s, SystemRead.Input, "36") else { assert false; return }
+    assert off.argument == "set volume input volume 0"
+    let .Some(on) = system_followup(mut s, SystemRead.Input, "0") else { assert false; return }
+    assert on.argument == "set volume input volume 36"
+    let .Some(hidden) = system_process(core.SystemActionID.ToggleHiddenFiles) else { assert false; return }
+    assert !hidden.argument.contains("killall") && hidden.argument.contains("Finder")
+}
+
+test "deleting a quicklink in Settings asks first and removes only that entry’s launcher bindings" {
+    let s = BloodcastApp.seeded("/home/ada", "/cfg")
+    let id = s.quicklinks.items[0u64].id
+    let entry_id = "quicklink:${id}"
+    let count = s.quicklinks.items.len()
+    let _ = s.settings.toggle_favorite(entry_id)
+    s.settings.set_alias(entry_id, "docs")
+    s.usage.insert(entry_id.clone(), 20u64)
+    let _ = s.settings.set_app_hotkey(core.AppHotkey { entry_id: entry_id.clone(), name: "My Search", target: "", shortcut: "Hyper+L" })
+    let _ = update_state(mut s, Msg.DeleteSettingsItem { tab: SettingsTab.Quicklinks, id })
+    assert s.settings_dialog.is_some() && s.confirm_dialog.is_none()
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: false })
+    assert s.quicklinks.items.len() == count && s.settings.favorites.contains(entry_id)
+    let _ = update_state(mut s, Msg.DeleteSettingsItem { tab: SettingsTab.Quicklinks, id })
+    let _ = update_state(mut s, Msg.RespondToDialog { win: WinId.Settings, accept: true })
+    assert s.quicklinks.items.len() == count - 1u64
+    assert !s.settings.favorites.contains(entry_id) && s.settings.favorites.contains("command:clipboard-history")
+    assert s.settings.hotkey_for_entry(entry_id).is_empty() && s.settings.aliases.lookup(entry_id).is_none()
+    assert s.usage.lookup(entry_id).is_none()
+    assert s.pending_actions.contains(OsAction.SaveSettings) && s.pending_actions.contains(OsAction.SaveUsage)
+}
+
+priv fn describe_minimum_windows(s: BloodcastApp, mut sh: ui.app.Shell<WinId, Msg>) {
+    let theme = if is_dark_theme(s) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    for win in [WinId.Settings, WinId.Notes, WinId.AiChat] {
+        let size = if win == WinId.Settings { ui.app.Size.new(680.0, 480.0) }
+            else if win == WinId.Notes { ui.app.Size.new(400.0, 260.0) }
+            else { ui.app.Size.new(640.0, 420.0) }
+        sh.window_with(win, "Minimum size", ui.app.WindowSpec {
+            kind: ui.app.WindowKind.Standard { initial_size: size, min: .Some(size) }
+            theme
+            capacity: 768u64
+        })
+    }
+}
+
+test "minimum window sizes support expanded settings, long titles and custom AI providers in both themes" {
+    provide { ui.WindowHost } {
+        let s = BloodcastApp.seeded("/Users/ada", "/cfg")
+        s.show_settings_window = true
+        s.show_notes_window = true
+        s.show_ai_window = true
+        s.settings.ai_config.provider = core.AiProviderKind.Custom
+        let title = "Quarterly planning for engineering, site reliability, design and customer success — 全社ミーティング"
+        s.active_note_id = .Some(s.notes.create(title, 1u64))
+        let id = s.ai_chats.start_conversation(title, "Local", 1u64)
+        s.ai_chats.append_message(id, core.ChatRole.User, title, 1u64)
+        let runner = ui.app.Runner.open_headless<WinId, Msg>(ui.BackingScale.Retina2x)
+        defer runner.close()
+        for dark in [true, false] {
+            s.settings.appearance = if dark { core.AppearanceMode.Dark } else { core.AppearanceMode.Light }
+            for (tab, picker) in [
+                (SettingsTab.General, PreferencePicker.Shortcut), (SettingsTab.General, PreferencePicker.Hyper),
+                (SettingsTab.General, PreferencePicker.EscapeKey), (SettingsTab.Appearance, PreferencePicker.Theme),
+                (SettingsTab.Clipboard, PreferencePicker.History), (SettingsTab.Ai, PreferencePicker.Provider),
+                (SettingsTab.WindowManagement, PreferencePicker.Gap), (SettingsTab.Snippets, PreferencePicker.None),
+                (SettingsTab.Quicklinks, PreferencePicker.None), (SettingsTab.About, PreferencePicker.None)
+            ] {
+                s.settings_tab = tab
+                s.settings_picker = picker
+                runner.invalidate_all()
+                runner.wake_now()
+                assert runner.next(mut s, describe_minimum_windows, draw_window, on_message)
+                assert_accessible_frame(mut runner, WinId.Settings, dark)
+            }
+            assert_accessible_frame(mut runner, WinId.Notes, dark)
+            assert_accessible_frame(mut runner, WinId.AiChat, dark)
+        }
+    }
 }

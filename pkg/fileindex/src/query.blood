@@ -14,19 +14,6 @@ pub struct PreparedQuery {
     pub location: Option<str>
 }
 
-priv fn fold_ascii(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len())
-    for i in 0u64..s.len() {
-        let b = s.byte(i)
-        if b >= 'A' && b <= 'Z' {
-            out.push_byte(b + 32u8)
-        } else {
-            out.push_byte(b)
-        }
-    }
-    out.to_str() ?? s.clone()
-}
-
 priv fn byte_bit(b: u8) -> u64 {
     if b >= 'a' && b <= 'z' {
         return 1u64 << (b - 'a').to_u64()
@@ -78,106 +65,90 @@ pub fn prepare_query(raw: str) -> Option<PreparedQuery> {
         ""
     } else if q.starts_with("~/") {
         let rest: view str = q[2u64..q.len()]
-        rest.to_owned()
+        std.text.ascii_lower_str(rest.to_owned())
     } else {
-        q.clone()
+        std.text.ascii_lower_str(q)
     }
+    .Some(prepare_terms(body, move location))
+}
+
+priv fn prepare_terms(body: str, move location: Option<str>) -> PreparedQuery {
     let terms: Vec<str> = []
-    let cur = std.bytes.Bytes.new()
-    for i in 0u64..body.len() {
-        let b = body.byte(i)
-        if b == ' ' || b == '\t' || b == '/' {
-            if !cur.is_empty() {
-                let t = cur.to_str() ?? ""
-                terms.push(fold_ascii(t))
-                cur.clear()
-            }
-        } else {
-            cur.push_byte(b)
-        }
-    }
-    if !cur.is_empty() {
-        let t = cur.to_str() ?? ""
-        terms.push(fold_ascii(t))
-    }
-    if terms.is_empty() && location.is_none() {
-        return .None
-    }
     let mask: u64 = 0
-    let whole = std.bytes.Bytes.new()
-    for idx in 0u64..terms.len() {
-        let term = terms[idx]
-        mask = mask | compute_mask(term)
-        if idx > 0u64 {
-            whole.push_byte(' ')
+    let start: u64 = 0
+    for i in 0u64..=body.len() {
+        if i == body.len() || is_term_separator(body.byte(i)) {
+            if i > start {
+                let term: view str = body[start..i]
+                mask = mask | compute_mask(term)
+                terms.push(term.to_owned())
+            }
+            start = i + 1u64
         }
-        whole.push_str(term)
     }
-    .Some(PreparedQuery {
-        terms: move terms
-        whole: whole.to_str() ?? ""
-        mask: mask
-        location: move location
-    })
+    let whole = std.text.join(terms, " ")
+    PreparedQuery { terms: move terms, whole: move whole, mask, location: move location }
+}
+
+priv fn is_term_separator(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '/'
 }
 
 priv fn is_word_sep(b: u8) -> bool {
     b == ' ' || b == '-' || b == '_' || b == '.' || b == '/'
 }
 
-priv fn lead_score(term: str, at: u64, name: str) -> i64 {
-    let bonus: i64 = 0
-    if at == 0u64 {
-        bonus += 2000
-    } else if is_word_sep(name.byte(at - 1u64)) {
-        bonus += 1200
-    } else {
-        bonus += 400 - (at.to_i64() * 8)
-    }
-    if at + term.len() == name.len() {
-        bonus += 300
-    }
-    bonus
+/// Keep the depth hint smaller than the gap between filename match tiers.
+priv fn name_bonus(name: str, prior: i8) -> i64 {
+    std.num.clamp(prior.to_i64(), -2, 2) * 100 - std.num.min(name.len(), 100u64).to_i64() * 3
+}
+
+priv fn lead_score(at: u64, name: str) -> i64 {
+    if at == 0u64 { return 3000 }
+    if is_word_sep(name.byte(at - 1u64)) { return 2000 }
+    1000
 }
 
 /// Score a candidate file name against a prepared query. Returns `.None` if rejected.
 pub fn score_name(q: PreparedQuery, folded_name: str, name_mask: u64, prior: i8) -> Option<i64> {
-    // Fast bitmask pre-filter (O(1) bitwise reject)
-    if (name_mask & q.mask) != q.mask {
-        return .None
-    }
-    if q.terms.is_empty() {
-        return .Some(prior.to_i64() * PRIOR_WEIGHT)
-    }
-    let first_at: u64 = 0
-    for idx in 0u64..q.terms.len() {
+    if (name_mask & q.mask) != q.mask { return .None }
+    if q.terms.is_empty() { return .Some(prior.to_i64() * PRIOR_WEIGHT) }
+    score_terms(q, folded_name, "", prior)
+}
+
+/// A folder can supply missing words, but must never match all the files beneath it.
+priv fn score_terms(q: PreparedQuery, name: str, path: str, prior: i8) -> Option<i64> {
+    let first = name.len()
+    let end: u64 = 0
+    let ordered = true
+    let used_path = false
+    for term in q.terms {
         let at = try {
-            folded_name.find(q.terms[idx])?
+            name.find(term)?
         } catch {
-            NotFound => return .None
+            NotFound => {
+                if path.is_empty() || !path.contains(term) { return .None }
+                used_path = true
+                continue
+            }
         }
-        if idx == 0u64 {
-            first_at = at
+        first = std.num.min(first, at)
+        if at < end { ordered = false }
+        end = at + term.len()
+    }
+    if first == name.len() { return .None }
+    let bonus = name_bonus(name, prior)
+    if used_path { return .Some(lead_score(first, name) / 10 + bonus) }
+    if first == 0u64 && name.starts_with(q.whole) {
+        if name.len() == q.whole.len() { return .Some(6000 + bonus) }
+        if name.byte(q.whole.len()) == '.' && (name.rfind(".") ?? 0u64) == q.whole.len() {
+            return .Some(4500 + bonus)
         }
     }
-    let whole_at: Option<u64> = if q.terms.len() == 1u64 {
-        .Some(first_at)
-    } else {
-        try {
-            .Some(folded_name.find(q.whole)?)
-        } catch {
-            NotFound => .None
-        }
-    }
-    let score = prior.to_i64() * PRIOR_WEIGHT
-        - 4 * folded_name.len().to_i64()
-        + lead_score(q.terms[0u64], first_at, folded_name)
-    if whole_at is .Some(wa) {
-        if wa == 0u64 && folded_name.len() == q.whole.len() {
-            score += 4000
-        } else if q.terms.len() > 1u64 {
-            score += 1500
-        }
+    let score = lead_score(first, name) + bonus
+    if q.terms.len() > 1u64 {
+        if name.contains(q.whole) { score += 1200 }
+        else if ordered { score += 700 }
     }
     .Some(score)
 }

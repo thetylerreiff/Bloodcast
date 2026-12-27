@@ -5,6 +5,7 @@ pub struct FileEntry {
     pub path: str
     pub name: str
     pub folded_name: str
+    pub folded_path: str
     pub mask: u64
     pub is_dir: bool
     pub prior: i8
@@ -23,19 +24,6 @@ pub struct FileIndex {
     entries: Vec<FileEntry>
 }
 
-priv fn lower_name(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len())
-    for i in 0u64..s.len() {
-        let b = s.byte(i)
-        if b >= 'A' && b <= 'Z' {
-            out.push_byte(b + 32u8)
-        } else {
-            out.push_byte(b)
-        }
-    }
-    out.to_str() ?? s.clone()
-}
-
 pub fn FileIndex.new() -> FileIndex {
     FileIndex { entries: [] }
 }
@@ -45,79 +33,119 @@ pub fn FileIndex.len(idx: FileIndex) -> u64 {
 }
 
 pub fn FileIndex.add(mut idx: FileIndex, path: str, name: str, is_dir: bool, prior: i8) {
-    let folded = lower_name(name)
+    let folded = std.text.ascii_lower_str(name)
     let mask = compute_mask(folded)
     idx.entries.push(FileEntry {
         path: path.clone()
         name: name.clone()
         folded_name: move folded
+        folded_path: std.text.ascii_lower_str(path)
         mask: mask
         is_dir: is_dir
         prior: prior
     })
 }
 
+/// Drop a trashed item and its descendants, leaving similarly named siblings intact.
+pub fn FileIndex.remove_path(mut idx: FileIndex, path: str) {
+    let prefix = "${path}/"
+    let previous = std.mem.take(mut idx.entries)
+    for entry in move previous {
+        if entry.path != path && !entry.path.starts_with(prefix) {
+            idx.entries.push(move entry)
+        }
+    }
+}
+
 /// Search the index with an optional category filter and result limit.
 pub fn FileIndex.search(idx: FileIndex, raw_query: str, filter: FileFilter, limit: u64) -> Vec<FileSearchResult> {
-    let matches: Vec<FileSearchResult> = []
+    idx.search_from(raw_query, filter, limit, "")
+}
+
+@derive(Copy)
+priv struct Candidate {
+    index: u64
+    score: i64
+}
+
+/// Resolve path prefixes relative to the caller's home without reading the filesystem.
+pub fn FileIndex.search_from(idx: FileIndex, raw_query: str, filter: FileFilter, limit: u64, home: str) -> Vec<FileSearchResult> {
+    if limit == 0u64 { return [] }
     let trimmed = raw_query.trim()
-    if trimmed.is_empty() {
-        for i in 0u64..idx.entries.len() {
-            let e = idx.entries[i]
-            if !filter_accepts(filter, e.name, e.is_dir) {
-                continue
-            }
-            matches.push(FileSearchResult {
-                path: e.path.clone()
-                name: e.name.clone()
-                is_dir: e.is_dir
-                score: e.prior.to_i64() * PRIOR_WEIGHT
-            })
-            if matches.len() >= limit {
-                break
-            }
-        }
-        return matches
+    let from_home = trimmed == "~" || trimmed.starts_with("~/")
+    let location = if from_home {
+        let tail: view str = trimmed[1u64..trimmed.len()]
+        if tail.is_empty() { std.text.ascii_lower_str("${home}/") }
+        else { std.text.ascii_lower_str("${home}${tail}") }
+    } else {
+        std.text.ascii_lower_str(trimmed)
     }
-    let .Some(q) = prepare_query(trimmed) else {
-        return []
-    }
+    let anchored = trimmed.starts_with("/") || (from_home && !home.is_empty())
+    // Keep the directory literal, including spaces. Only the last component is a search.
+    let split = try { location.rfind("/")? + 1u64 } catch { NotFound => 0u64 }
+    let scope: view str = location[0u64..split]
+    let tail: view str = location[split..location.len()]
+    let q = prepare_terms(tail.to_owned(), .None)
+    let candidates: Vec<Candidate> = []
     for i in 0u64..idx.entries.len() {
-        let e = idx.entries[i]
-        if !filter_accepts(filter, e.name, e.is_dir) {
-            continue
-        }
-        if score_name(q, e.folded_name, e.mask, e.prior) is .Some(sc) {
-            matches.push(FileSearchResult {
-                path: e.path.clone()
-                name: e.name.clone()
-                is_dir: e.is_dir
-                score: sc
-            })
-        }
-    }
-    matches.sort_by { a, b =>
-        if a.score > b.score {
-            Ordering.Less
-        } else if a.score < b.score {
-            Ordering.Greater
+        let .Some(e) = idx.entries.get_view(i) else { continue }
+        let score = if !scope.is_empty() {
+            let found = if anchored { e.folded_path.starts_with(scope) } else { e.folded_path.contains(scope) }
+            if !found { continue }
+            if e.folded_path == location { 12_000 }
+            else if q.terms.is_empty() { e.prior.to_i64() * PRIOR_WEIGHT - e.folded_path.len().to_i64() }
+            else if score_name(q, e.folded_name, e.mask, e.prior) is .Some(sc) {
+                sc + (if e.folded_path.ends_with(location) { 2000 } else { 0 })
+            } else {
+                // A literal directory prefix also finds its descendants.
+                let nested = if anchored { e.folded_path.starts_with(location) } else { e.folded_path.contains(location) }
+                if !nested { continue }
+                name_bonus(e.folded_path, e.prior)
+            }
+        } else if q.terms.len() > 1u64 {
+            let .Some(sc) = score_terms(q, e.folded_name, e.folded_path, e.prior) else { continue }
+            sc
         } else {
-            std.text.cmp(a.name, b.name)
+            let .Some(sc) = score_name(q, e.folded_name, e.mask, e.prior) else { continue }
+            sc
+        }
+        if !filter_name(filter, e.folded_name, e.is_dir, true) { continue }
+        // Keep only visible rows, with a deterministic tie break independent of crawl order.
+        candidates.insert_top_k(Candidate { index: i, score }, limit) { a, b =>
+            if a.score != b.score { a.score > b.score }
+            else {
+                let x = idx.entries[a.index]
+                let y = idx.entries[b.index]
+                if x.folded_name == y.folded_name { std.text.cmp(x.path, y.path) == Ordering.Less }
+                else { std.text.cmp(x.folded_name, y.folded_name) == Ordering.Less }
+            }
         }
     }
-    if matches.len() > limit {
-        matches.truncate(limit)
+    let matches: Vec<FileSearchResult> = []
+    for candidate in candidates {
+        let e = idx.entries[candidate.index]
+        matches.push(FileSearchResult {
+            path: e.path.clone()
+            name: e.name.clone()
+            is_dir: e.is_dir
+            score: candidate.score
+        })
     }
     matches
 }
 
 /// Recursively crawl `root` up to `max_depth` using `std.sys.Fs`, skipping `ignore` entries.
 pub fn crawl_dir(mut idx: FileIndex, root: str, ignore: IgnoreList, max_depth: u64) needs { std.sys.Fs } {
-    crawl_level(mut idx, root, ignore, 0u64, max_depth)
+    crawl_while(mut idx, root, ignore, max_depth) { true }
 }
 
-priv fn crawl_level(mut idx: FileIndex, dir: str, ignore: IgnoreList, depth: u64, max_depth: u64) needs { std.sys.Fs } {
-    if depth > max_depth {
+/// A cancelled scan stops before listing another directory or processing another batch.
+pub fn crawl_while(mut idx: FileIndex, root: str, ignore: IgnoreList, max_depth: u64, active: || -> bool) needs { std.sys.Fs } {
+    crawl_level(mut idx, root, ignore, 0u64, max_depth, active)
+}
+
+priv fn crawl_level(mut idx: FileIndex, dir: str, ignore: IgnoreList, depth: u64, max_depth: u64, active: || -> bool) needs { std.sys.Fs } {
+    if depth > max_depth || !active() {
         return
     }
     let entries = try {
@@ -125,7 +153,9 @@ priv fn crawl_level(mut idx: FileIndex, dir: str, ignore: IgnoreList, depth: u64
     } catch {
         std.sys.IoError { .. } => return
     }
-    for e in entries {
+    for i in 0u64..entries.len() {
+        if i % 64u64 == 0u64 && !active() { return }
+        let e = entries[i]
         let child_path = std.path.join(dir, e.name)
         if ignore.excludes(e.name, child_path) {
             continue
@@ -134,7 +164,7 @@ priv fn crawl_level(mut idx: FileIndex, dir: str, ignore: IgnoreList, depth: u64
         let prior: i8 = if depth == 0u64 { 2i8 } else if depth == 1u64 { 1i8 } else { 0i8 }
         idx.add(child_path, e.name, is_dir, prior)
         if is_dir && depth < max_depth {
-            crawl_level(mut idx, child_path, ignore, depth + 1u64, max_depth)
+            crawl_level(mut idx, child_path, ignore, depth + 1u64, max_depth, active)
         }
     }
 }

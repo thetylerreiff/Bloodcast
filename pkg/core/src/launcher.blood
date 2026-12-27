@@ -15,6 +15,9 @@ pub enum EntryKind {
     AppleShortcut
     Command
     File
+    Folder
+    Calculation
+    Color
     Fallback
 }
 
@@ -50,6 +53,9 @@ pub fn entry_kind_label(k: EntryKind) -> str {
         EntryKind.AppleShortcut => "Apple Shortcut"
         EntryKind.Command => "Command"
         EntryKind.File => "File"
+        EntryKind.Folder => "Folder"
+        EntryKind.Calculation => "Calculator"
+        EntryKind.Color => "Color"
         EntryKind.Fallback => "Fallback"
     }
 }
@@ -67,7 +73,8 @@ pub fn entry_kind_section_title(k: EntryKind) -> str {
         EntryKind.CustomCommand => "Custom Commands"
         EntryKind.AppleShortcut => "Apple Shortcuts"
         EntryKind.Command => "Commands"
-        EntryKind.File => "Files"
+        EntryKind.File | EntryKind.Folder => "Files"
+        EntryKind.Calculation | EntryKind.Color => "Results"
         EntryKind.Fallback => "Fallbacks"
     }
 }
@@ -160,6 +167,7 @@ pub struct AppEntry {
     pub window_command: Option<WindowCommandID>
     pub item_id: Option<u64>
     pub keywords: Vec<str>
+    pub default_alias: str = ""
 }
 
 /// Ranked launcher row produced for the current query.
@@ -331,9 +339,56 @@ pub fn quicklink_entries(store: QuicklinkStore) -> Vec<AppEntry> {
             window_command: .None
             item_id: .Some(q.id)
             keywords: move kws
+            default_alias: q.alias.clone()
         })
     }
     out
+}
+
+/// Only the snippet name and keyword belong in search results and shortcut settings.
+pub fn snippet_entries(store: SnippetsStore) -> Vec<AppEntry> {
+    let entries: Vec<AppEntry> = []
+    for sn in store.snippets {
+        entries.push(AppEntry {
+            id: "snippet:${sn.id}"
+            name: sn.name.clone()
+            subtitle: sn.keyword.clone()
+            target: ""
+            badge: "text.quote"
+            tint: IconTint.Purple
+            kind: EntryKind.Snippet
+            command: .None
+            system_action: .None
+            window_command: .None
+            item_id: .Some(sn.id)
+            keywords: ["snippet"]
+            default_alias: sn.keyword.clone()
+        })
+    }
+    entries
+}
+
+/// An explicit alias and a separating space are required to treat the rest as input.
+pub fn inline_argument(query: str, alias: str) -> Option<str> {
+    if alias.is_empty() || query.len() <= alias.len() || query.byte(alias.len()) != ' ' { return .None }
+    let prefix: view str = query[0u64..alias.len()]
+    if !std.text.eq_ignore_ascii_case(prefix, alias) { return .None }
+    let tail: view str = query[(alias.len() + 1u64)..query.len()]
+    let value = tail.trim()
+    if value.is_empty() { .None } else { .Some(move value) }
+}
+
+/// Dedicated lists must search the same effective alias that the launcher displays.
+priv fn alias_matches(q: str, aliases: Map<str, str>, kind: str, id: u64, fallback: str) -> bool {
+    if !aliases.is_empty() && aliases.get_view("${kind}:${id}") is .Some(value) {
+        return match_trimmed(q, value).is_some()
+    }
+    !fallback.is_empty() && match_trimmed(q, fallback).is_some()
+}
+
+pub fn entry_alias(e: AppEntry, aliases: Map<str, str>) -> str {
+    if aliases.lookup(e.id) is .Some(v) { return v }
+    e.default_alias.clone()
 }
 
 /// Build launcher entries from saved Custom Commands.
@@ -347,7 +402,7 @@ pub fn custom_command_entries(store: CustomCommandStore) -> Vec<AppEntry> {
             id: "custom-command:${c.id}"
             name: c.name.clone()
             subtitle: output_mode_label(c.mode)
-            target: c.script.clone()
+            target: ""
             badge: "terminal.fill"
             tint: IconTint.Graphite
             kind: EntryKind.CustomCommand
@@ -438,7 +493,7 @@ pub fn discover_apps(dirs: [str]) -> Vec<AppEntry> needs { std.sys.Fs } {
     for dir in dirs {
         scan_app_dir(dir, 1u64, mut seen, mut apps)
     }
-    apps.sort_by { a, b => std.text.cmp(ascii_fold(a.name), ascii_fold(b.name)) }
+    apps.sort_by { a, b => compare_names(a.name, b.name) }
     apps
 }
 
@@ -449,7 +504,8 @@ priv fn scan_app_dir(dir: str, depth: u64, mut seen: Map<str, bool>, mut apps: V
         std.sys.IoError { .. } => return
     }
     for e in entries {
-        if e.name.ends_with(".app") {
+        if e.name.starts_with(".") { continue }
+        if e.name.len() > 4u64 && ascii_fold(e.name).ends_with(".app") && e.kind != std.sys.FileKind.File {
             let base_len = e.name.len() - 4u64
             let display_view: view str = e.name[0u64..base_len]
             let display = display_view.to_owned()
@@ -474,7 +530,7 @@ priv fn scan_app_dir(dir: str, depth: u64, mut seen: Map<str, bool>, mut apps: V
                 item_id: .None
                 keywords: []
             })
-        } else if depth > 0u64 && e.kind == std.sys.FileKind.Dir && !e.name.starts_with(".") {
+        } else if depth > 0u64 && e.kind == std.sys.FileKind.Dir {
             let sub = std.path.join(dir, e.name)
             scan_app_dir(sub, depth - 1u64, mut seen, mut apps)
         }
@@ -512,27 +568,6 @@ priv fn to_ascii_upper(b: u8) -> u8 {
     if b >= 'a' && b <= 'z' { b - 32u8 } else { b }
 }
 
-priv fn clone_entry(e: AppEntry) -> AppEntry {
-    let kws: Vec<str> = []
-    for k in e.keywords {
-        kws.push(k.clone())
-    }
-    AppEntry {
-        id: e.id.clone()
-        name: e.name.clone()
-        subtitle: e.subtitle.clone()
-        target: e.target.clone()
-        badge: e.badge.clone()
-        tint: e.tint
-        kind: e.kind
-        command: e.command
-        system_action: e.system_action
-        window_command: e.window_command
-        item_id: e.item_id
-        keywords: move kws
-    }
-}
-
 priv fn slice_contains(xs: [str], needle: str) -> bool {
     for x in xs {
         if x == needle {
@@ -544,7 +579,7 @@ priv fn slice_contains(xs: [str], needle: str) -> bool {
 
 priv fn find_favorite_slot(favorites: [str], id: str) -> Option<u8> {
     for i in 0u64..favorites.len() {
-        if favorites[i] == id && i < 10u64 {
+        if favorites[i] == id && i < 9u64 {
             return .Some((i + 1u64).to_u8())
         }
     }
@@ -606,14 +641,27 @@ pub fn rank_entries_full(
     home_dir: str,
     options: RankOptions,
 ) -> Vec<RankedEntry> {
+    rank_with_results(entries, query, favorites, hidden_ids, aliases, usage, home_dir, options, [])
+}
+
+/// Merge inline answers and local files before limiting results and adding fallbacks.
+pub fn rank_with_results(
+    entries: [AppEntry],
+    query: str,
+    favorites: [str],
+    hidden_ids: [str],
+    aliases: Map<str, str>,
+    usage: Map<str, u64>,
+    home_dir: str,
+    options: RankOptions,
+    move out: Vec<RankedEntry>,
+) -> Vec<RankedEntry> {
     let trimmed = query.trim()
     let folded_q = ascii_fold(trimmed)
 
     if trimmed.is_empty() {
         return build_empty_sections(entries, favorites, hidden_ids, aliases, usage, options.show_suggestions)
     }
-
-    let out: Vec<RankedEntry> = []
 
     // Dynamic contextual "Open in Browser" row when query is a web URL or bare host
     if detect_destination(trimmed, home_dir) is .Some(QuicklinkDestination.Web { url }) {
@@ -633,7 +681,8 @@ pub fn rank_entries_full(
         }
         out.push(RankedEntry {
             entry: move web_entry
-            score: 120_000
+            // A literal local app name or exact alias should win over a guessed domain.
+            score: if trimmed.contains("://") { 120_000 } else { 99_000 }
             favorite_slot: .None
             section: "Results"
             alias_chip: ""
@@ -647,14 +696,18 @@ pub fn rank_entries_full(
         }
         let fav_slot = find_favorite_slot(favorites, e.id)
         let uses: u64 = usage.lookup(e.id) ?? 0u64
-        let use_bonus = (uses.to_i64()) * 250
-        let alias = aliases.lookup(e.id) ?? ""
+        // Frequency breaks close ties without letting an old prefix beat an exact match.
+        let use_bonus = std.num.min(uses, 24u64).to_i64() * 250
+        let alias = entry_alias(e, aliases)
         let folded_alias = ascii_fold(alias)
 
         let best: Option<i64> = .None
 
-        // Rule 1: Exact user alias
-        if !folded_alias.is_empty() && folded_alias == folded_q {
+        // A quicklink alias can include its first argument in the root search.
+        if e.kind == EntryKind.Quicklink && inline_argument(trimmed, alias).is_some()
+            && !argument_names(e.target).is_empty() {
+            best = .Some(125_000)
+        } else if !folded_alias.is_empty() && folded_alias == folded_q {
             best = .Some(115_000)
         } else if !folded_alias.is_empty() && folded_alias.starts_with(folded_q) {
             best = .Some(98_000)
@@ -668,7 +721,7 @@ pub fn rank_entries_full(
         }
 
         // Title match
-        if fuzzy_match(trimmed, e.name) is .Some(m) {
+        if match_trimmed(trimmed, e.name) is .Some(m) {
             let kind_tie: i64 = match e.kind {
                 EntryKind.Application => 400
                 EntryKind.Command | EntryKind.SystemAction | EntryKind.CustomCommand | EntryKind.WindowCommand => 300
@@ -682,9 +735,10 @@ pub fn rank_entries_full(
             }
         }
 
-        // Subtitle match
-        if !e.subtitle.is_empty() {
-            if fuzzy_match(trimmed, e.subtitle) is .Some(m) {
+        // Application directories are shared by many entries. Matching them would
+        // fill search with unrelated apps for a query like "lic" or "ions".
+        if e.kind != EntryKind.Application && !e.subtitle.is_empty() {
+            if match_trimmed(trimmed, e.subtitle) is .Some(m) {
                 let sc = m.score - 4_000
                 best = match best {
                     .Some(prev) => if sc > prev { .Some(sc) } else { .Some(prev) }
@@ -695,7 +749,7 @@ pub fn rank_entries_full(
 
         // Keyword match
         for kw in e.keywords {
-            if fuzzy_match(trimmed, kw) is .Some(m) {
+            if match_trimmed(trimmed, kw) is .Some(m) {
                 let discounted = m.score - 5_000
                 best = match best {
                     .Some(prev) => if discounted > prev { .Some(discounted) } else { .Some(prev) }
@@ -712,7 +766,7 @@ pub fn rank_entries_full(
         if best is .Some(sc) {
             let sec = if sc == 10_000 { entry_kind_section_title(e.kind) } else { "Results" }
             out.push(RankedEntry {
-                entry: clone_entry(e)
+                entry: e.clone()
                 score: sc + use_bonus + (if fav_slot.is_some() { 1_500 } else { 0 })
                 favorite_slot: fav_slot
                 section: move sec
@@ -727,27 +781,24 @@ pub fn rank_entries_full(
         } else if a.score < b.score {
             Ordering.Greater
         } else {
-            std.text.cmp(ascii_fold(a.entry.name), ascii_fold(b.entry.name))
+            compare_names(a.entry.name, b.entry.name)
         }
     }
 
-    // Cap ranked results before appending fallback actions
-    let capped: Vec<RankedEntry> = []
-    let limit = if out.len() > 30u64 { 30u64 } else { out.len() }
-    for idx in 0u64..limit {
-        capped.push(clone_ranked(out[idx]))
+    if out.len() > 30u64 {
+        out.truncate(30u64)
     }
+    let capped = move out
 
-    // Append `Use "<query>" with...` fallback commands
-    let fb_sec = "Use \"${trimmed}\" with..."
+    let fb_sec = "Use With"
     if options.ai_enabled {
         capped.push(make_fallback(CommandID.QuickAI, "Ask Quick AI", trimmed, "sparkles", IconTint.Purple, fb_sec))
     }
     if options.file_search_enabled {
         capped.push(make_fallback(CommandID.SearchFiles, "Search Files", trimmed, "doc.text.magnifyingglass", IconTint.Blue, fb_sec))
     }
-    capped.push(make_fallback(CommandID.RunShellCommand, "Run Shell Command", trimmed, "terminal.fill", IconTint.Graphite, fb_sec))
     capped.push(make_fallback(CommandID.DefineWord, "Define Word", trimmed, "book.closed.fill", IconTint.Brown, fb_sec))
+    capped.push(make_fallback(CommandID.RunShellCommand, "Run Shell Command", trimmed, "terminal.fill", IconTint.Graphite, fb_sec))
     capped
 }
 
@@ -795,9 +846,9 @@ priv fn build_empty_sections(
             if entries[i].id == fav_id && !used_ids.contains(fav_id) {
                 used_ids.insert(fav_id.clone(), true)
                 let slot: Option<u8> = if fi < 9u64 { .Some((fi + 1u64).to_u8()) } else { .None }
-                let alias = aliases.lookup(fav_id) ?? ""
+                let alias = entry_alias(entries[i], aliases)
                 out.push(RankedEntry {
-                    entry: clone_entry(entries[i])
+                    entry: entries[i].clone()
                     score: 100_000 - (fi.to_i64() * 100)
                     favorite_slot: slot
                     section: "Favorites"
@@ -828,12 +879,13 @@ priv fn build_empty_sections(
                 .Some(CommandID.SearchSnippets) => 45
                 .Some(CommandID.SearchQuicklinks) => 40
                 .Some(CommandID.ShowNotes) => 35
+                .Some(CommandID.CalculatorHistory) => 30
                 _ => 0
             }
             if uses > 0u64 || default_prio > 0 {
-                let alias = aliases.lookup(e.id) ?? ""
+                let alias = entry_alias(e, aliases)
                 sugg.push(RankedEntry {
-                    entry: clone_entry(e)
+                    entry: e.clone()
                     score: (uses.to_i64() * 500) + default_prio
                     favorite_slot: .None
                     section: "Suggestions"
@@ -847,7 +899,7 @@ priv fn build_empty_sections(
         let s_lim = if sugg.len() > 5u64 { 5u64 } else { sugg.len() }
         for si in 0u64..s_lim {
             used_ids.insert(sugg[si].entry.id.clone(), true)
-            out.push(clone_ranked(sugg[si]))
+            out.push(sugg[si].clone())
         }
     }
 
@@ -856,6 +908,7 @@ priv fn build_empty_sections(
         EntryKind.Application
         EntryKind.Command
         EntryKind.Quicklink
+        EntryKind.Snippet
         EntryKind.CustomCommand
         EntryKind.AppleShortcut
         EntryKind.WindowLayout
@@ -873,9 +926,9 @@ priv fn build_empty_sections(
                 continue
             }
             let uses = usage.lookup(e.id) ?? 0u64
-            let alias = aliases.lookup(e.id) ?? ""
+            let alias = entry_alias(e, aliases)
             group.push(RankedEntry {
-                entry: clone_entry(e)
+                entry: e.clone()
                 score: uses.to_i64() * 250
                 favorite_slot: .None
                 section: sec_title.clone()
@@ -888,20 +941,10 @@ priv fn build_empty_sections(
             } else if a.score < b.score {
                 Ordering.Greater
             } else {
-                std.text.cmp(ascii_fold(a.entry.name), ascii_fold(b.entry.name))
+                compare_names(a.entry.name, b.entry.name)
             }
         }
         out.append_move(move group)
     }
     out
-}
-
-priv fn clone_ranked(r: RankedEntry) -> RankedEntry {
-    RankedEntry {
-        entry: clone_entry(r.entry)
-        score: r.score
-        favorite_slot: r.favorite_slot
-        section: r.section.clone()
-        alias_chip: r.alias_chip.clone()
-    }
 }

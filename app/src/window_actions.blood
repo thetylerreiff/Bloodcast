@@ -1,0 +1,189 @@
+namespace app;
+
+/// One asynchronous AX operation. The native bridge holds the original window
+/// identities between measurement and application. All geometry stays in core.
+pub struct WindowAction {
+    pub mode: u64
+    pub commands: Vec<core.WindowCommandID>
+    pub paths: Vec<str>
+    pub room_id: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct MeasuredWindow {
+    pub current: core.WindowRect
+    pub original: core.WindowRect
+    pub can_restore: bool
+}
+
+@derive(std.Json)
+priv struct WindowMeasurements {
+    pub screens: Vec<core.WindowRect>
+    pub windows: Vec<MeasuredWindow>
+}
+
+@derive(std.Json, Copy)
+priv struct WindowPlacement {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+    pub restore: bool
+}
+
+priv fn single_window(cmd: core.WindowCommandID) -> WindowAction {
+    let mode = match cmd {
+        core.WindowCommandID.ToggleFullscreen => 4u64
+        core.WindowCommandID.PreviousSpace => 5u64
+        core.WindowCommandID.NextSpace => 6u64
+        _ => 1u64
+    }
+    WindowAction { mode, commands: [cmd], paths: [] }
+}
+
+priv fn save_arrangement(mut s: BloodcastApp, room: bool) {
+    let name = s.layout_draft_name.trim()
+    let a1 = s.layout_draft_app1.trim()
+    let a2 = s.layout_draft_app2.trim()
+    if name.is_empty() { s.layout_feedback = "Enter a name first."; return }
+    if a1.is_empty() { s.layout_feedback = "Enter the main app’s name."; return }
+    if std.text.eq_ignore_ascii_case(a1, a2) { s.layout_feedback = "Choose two different apps."; return }
+    if room {
+        for entry in s.rooms.rooms {
+            if std.text.eq_ignore_ascii_case(entry.name, name) { s.layout_feedback = "A room already has that name."; return }
+        }
+    } else {
+        for entry in s.layouts.layouts {
+            if std.text.eq_ignore_ascii_case(entry.name, name) { s.layout_feedback = "A layout already has that name."; return }
+        }
+    }
+    let first = if room && a2.is_empty() { core.WindowCommandID.Maximize } else { core.WindowCommandID.LeftHalf }
+    let slots: Vec<core.LayoutSlot> = [core.LayoutSlot { app_name: move a1, command: first }]
+    if !a2.is_empty() { slots.push(core.LayoutSlot { app_name: move a2, command: core.WindowCommandID.RightHalf }) }
+    if room {
+        let _ = s.rooms.add(name, move slots)
+        s.pending_actions.push(OsAction.SaveRooms)
+    } else {
+        let _ = s.layouts.add(name, move slots)
+        s.pending_actions.push(OsAction.SaveLayouts)
+    }
+    s.layout_feedback = "Saved “${name}”"
+    s.layout_draft_name = ""
+}
+
+/// Resolve against the same catalog used for launching. Never send arbitrary
+/// user-entered text or imported app names to an interpreter.
+priv fn arrangement_paths(apps: [core.AppEntry], slots: [core.LayoutSlot]) -> Option<Vec<str>> {
+    if slots.is_empty() { return .None }
+    let paths: Vec<str> = []
+    for slot in slots {
+        let wanted = std.text.trim_view(slot.app_name)
+        let name: view str = if app_bundle_path(wanted) { wanted[0u64..(wanted.len() - 4u64)] } else { wanted }
+        let found = for app in apps {
+            if app.kind != core.EntryKind.Application { continue }
+            if app.target == wanted || std.text.eq_ignore_ascii_case(app.name, name) {
+                if paths.contains(app.target) { return .None }
+                paths.push(app.target.clone())
+                break true
+            }
+        } else { false }
+        if !found { return .None }
+    }
+    .Some(move paths)
+}
+
+priv fn start_arrangement(mut s: BloodcastApp, slots: [core.LayoutSlot], room_id: Option<u64>) needs { MacHost } {
+    let .Some(paths) = arrangement_paths(s.installed_apps.view_of(), slots) else {
+        window_feedback(mut s, "Check that each app is installed and appears only once.")
+        return
+    }
+    let commands: Vec<core.WindowCommandID> = []
+    for slot in slots { commands.push(slot.command) }
+    let mode = if room_id.is_some() { 3u64 } else { 2u64 }
+    start_window_action(mut s, WindowAction { mode, commands: move commands, paths: move paths, room_id })
+}
+
+priv fn window_feedback(mut s: BloodcastApp, message: str) needs { MacHost } {
+    if s.show_settings_window && s.settings_tab == SettingsTab.WindowManagement {
+        s.layout_feedback = message.clone()
+    } else {
+        feedback(mut s, message)
+    }
+}
+
+priv fn start_window_action(mut s: BloodcastApp, move action: WindowAction) needs { MacHost } {
+    if s.window_action.is_some() { window_feedback(mut s, "Still arranging windows…"); return }
+    if (action.mode == 1u64 || action.mode == 4u64) && s.target_pid == 0u64 {
+        window_feedback(mut s, "No active window to move")
+        return
+    }
+    if MacHost.window_start(action.mode, s.target_pid, native_bytes(std.json.encode(action.paths)).view_of()) == 0u64 {
+        window_feedback(mut s, "Couldn’t start the window command")
+        return
+    }
+    if action.mode == 2u64 || action.mode == 3u64 { s.layout_feedback = "Arranging windows…" }
+    s.window_action = .Some(move action)
+}
+
+priv fn window_placements(action: WindowAction, raw: str, gap: i64) -> Option<str> {
+    let data = try { std.json.decode<WindowMeasurements>(raw)? } catch { std.json.Bad { .. } => return .None }
+    if data.windows.len() != action.commands.len() || data.windows.is_empty() { return .None }
+    let screens = data.screens.view_of()
+    // Tile the entire group on its main app’s display, even if the other apps started elsewhere.
+    let .Some(anchor) = core.plan_window_frame(core.WindowCommandID.Maximize, screens, data.windows[0u64].current, .None, 0)
+        else { return .None }
+    let group = [anchor]
+    let destinations: [core.WindowRect] = if action.mode == 1u64 { screens } else { group }
+    let placements: Vec<WindowPlacement> = []
+    for i in 0u64..data.windows.len() {
+        let window = data.windows[i]
+        let cmd = action.commands[i]
+        let original: Option<core.WindowRect> = if window.can_restore { .Some(window.original) } else { .None }
+        let .Some(r) = core.plan_window_frame(cmd, destinations, window.current, original, gap) else { return .None }
+        placements.push(WindowPlacement { x: r.x, y: r.y, w: r.w, h: r.h, restore: cmd == core.WindowCommandID.Restore })
+    }
+    .Some(std.json.encode(placements))
+}
+
+priv fn finish_window_action(mut s: BloodcastApp, status: u64) -> str {
+    let .Some(action) = std.mem.replace(mut s.window_action, .None) else { return "" }
+    if status == 2u64 {
+        if action.room_id is .Some(id) {
+            if s.rooms.enter(id).is_some() { s.pending_actions.push(OsAction.SaveRooms) }
+            return "Room ready"
+        }
+        return if action.mode == 2u64 { "Layout applied" } else { "" }
+    }
+    if status == 3u64 { return "Allow Accessibility access to control windows" }
+    if status == 5u64 { return "No movable window found" }
+    if status == 6u64 { return "Some windows couldn’t be moved" }
+    if status == 7u64 && action.commands.len() == 1u64 {
+        let cmd = action.commands[0u64]
+        if cmd == core.WindowCommandID.Restore { return "No earlier position saved for this window" }
+        if cmd == core.WindowCommandID.PreviousDisplay || cmd == core.WindowCommandID.NextDisplay {
+            return "No other display connected"
+        }
+    }
+    "Couldn’t arrange the selected windows"
+}
+
+priv fn poll_window_action(mut s: BloodcastApp) -> bool needs { MacHost } {
+    let status = MacHost.window_status()
+    if status == 0u64 { return false }
+    if status == 1u64 && s.window_action is .Some(action) {
+        let size = MacHost.window_length()
+        let buffer = std.bytes.Bytes.zeroed(size)
+        let n = MacHost.window_read(mut buffer.slice_mut(0u64, size))
+        buffer.truncate(n)
+        if window_placements(action, buffer.to_str() ?? "", s.settings.window_gap) is .Some(frames) {
+            if MacHost.window_apply(native_bytes(frames).view_of()) != 0u64 { return true }
+            status = 4u64
+        } else {
+            status = 7u64
+        }
+    }
+    let _ = MacHost.window_cancel()
+    let message = finish_window_action(mut s, status)
+    if !message.is_empty() { window_feedback(mut s, message) }
+    true
+}

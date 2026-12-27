@@ -1,0 +1,158 @@
+namespace app;
+
+/// Keyboard navigation in a filtered sidebar never changes the open document until Return.
+@derive(Eq)
+pub struct DocumentList {
+    pub query: str = ""
+    pub cursor: Option<u64> = .None
+    pub scroll: bool = false
+}
+
+priv fn document_sidebar_id(win: WinId) -> ui.Id {
+    let root = ui.key("window")
+    if win == WinId.Notes { root.child("notes_win_root").child("nw_side") }
+    else { root.child("ai_win_root").child("ai_side") }
+}
+
+priv fn document_search_id(win: WinId) -> ui.Id {
+    document_sidebar_id(win).child("filter").child("query")
+}
+
+priv fn document_rows(s: BloodcastApp, win: WinId) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    if win == WinId.Notes {
+        let q = std.text.trim_view(s.note_list.query)
+        for i in 0u64..s.notes.notes.len() {
+            if q.is_empty() || core.fuzzy_match(q, s.notes.notes[i].body).is_some() { rows.push(i) }
+        }
+    } else {
+        let q = std.text.trim_view(s.chat_list.query)
+        for i in 0u64..s.ai_chats.conversations.len() {
+            let chat = s.ai_chats.conversations[i]
+            if q.is_empty() || core.fuzzy_match(q, chat.title).is_some() {
+                rows.push(i)
+                continue
+            }
+            for message in chat.messages {
+                if try { let _ = std.text.find_fold_from(message.content, q, 0u64)?; true } catch { NotFound => false } {
+                    rows.push(i)
+                    break
+                }
+            }
+        }
+    }
+    rows
+}
+
+priv fn document_cursor(s: BloodcastApp, win: WinId, rows: [u64]) -> Option<u64> {
+    if rows.is_empty() { return .None }
+    let notes = win == WinId.Notes
+    let cursor = if notes { s.note_list.cursor } else { s.chat_list.cursor }
+    if cursor is .Some(at) { return .Some(std.num.min(at, rows.len() - 1u64)) }
+    for i in 0u64..rows.len() {
+        if notes && s.active_note_id == .Some(s.notes.notes[rows[i]].id) { return .Some(i) }
+        if !notes && s.ai_chats.active_id == .Some(s.ai_chats.conversations[rows[i]].id) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn sync_document_list(mut runner: ui.app.Runner<WinId, Msg>, s: BloodcastApp, win: WinId) {
+    let rows = document_rows(s, win)
+    let .Some(at) = document_cursor(s, win, rows.view_of()) else { return }
+    let scroll = document_sidebar_id(win).child("scroll")
+    let list = scroll.child("list")
+    let _ = sync_window_scroll(mut runner, win, ScrollTarget {
+        scroll_id: scroll, list_id: list, row_id: list.child("row").index(rows[at]), at_top: at == 0u64
+    })
+}
+
+/// Keep unsent text with its conversation for this session only.
+priv fn keep_chat_draft(mut s: BloodcastApp) {
+    if s.ai_chats.active_id is .Some(id) && !s.ai_chat_input.is_empty() {
+        s.chat_drafts.insert(id, std.mem.take(mut s.ai_chat_input))
+    }
+}
+
+priv fn restore_chat_draft(mut s: BloodcastApp) {
+    s.ai_chat_input = ""
+    if s.ai_chats.active_id is .Some(id) {
+        s.ai_chat_input = s.chat_drafts.lookup(id) ?? ""
+        let _ = s.chat_drafts.remove(id)
+    }
+}
+
+priv fn draw_document_sidebar(mut v: ui.View<Msg>, s: BloodcastApp, win: WinId, width: f32, dark: bool) {
+    let notes = win == WinId.Notes
+    let rows = document_rows(s, win)
+    let cursor = document_cursor(s, win, rows.view_of())
+    let query = if notes { s.note_list.query } else { s.chat_list.query }
+    let label = if notes { "Search notes" } else { "Search chats" }
+    let muted = v.style(style_subtitle(dark))
+    v.col(if notes { "nw_side" } else { "ai_side" }, ui.Box { w: ui.Sizing.fixed(width), h: .Fill, gap: 9.0, style: v.style(style_sidebar(dark)) }) { mut v =>
+        v.stack("filter", ui.Box { w: .Fill, h: ui.Sizing.fixed(32.0) }) { mut v =>
+            let st = style_form_field(dark).with_bg(col_window_bg(dark)).with_border(1.0, col_card_stroke(dark))
+                .with_pad(ui.Insets { left: 29.0, right: 8.0, top: 6.0, bottom: 6.0 })
+            v.field("query", label, query, ui.FieldSpec { w: .Fill, h: .Fill, style: v.style(st) }) { move text =>
+                Msg.SidebarQuery { win, text: move text }
+            }
+            v.on_key(.Down, ui.Mods {}, Msg.MoveSidebar { win, down: true })
+            v.on_key(.Up, ui.Mods {}, Msg.MoveSidebar { win, down: false })
+            v.on_key(.Escape, ui.Mods {}, Msg.SidebarQuery { win, text: "" })
+            if cursor is .Some(at) {
+                let index = rows[at]
+                let action = if notes { Msg.NotesWinSelect { id: s.notes.notes[index].id } }
+                    else { Msg.AiChatSelect { id: s.ai_chats.conversations[index].id } }
+                v.on_key(.Enter, ui.Mods {}, move action)
+            }
+            v.row("marks", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                v.decorative()
+                symbol(mut v, "icon", "magnifyingglass", 13.0, col_symbol(dark))
+                if query.is_empty() && width >= 180.0 { v.text("shortcut", "⌘F", muted) }
+            }
+        }
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(5.0, 0.0) }) { mut v =>
+            v.text("title", if notes { "Notes" } else { "AI Chat" }, v.style(style_title(dark).with_font(ui.Font.sized(14.0, ui.FACE_SEMIBOLD))))
+            v.button_styled("new", "+ New", v.style(style_bar_button(dark)), if notes { Msg.NotesWinNew } else { Msg.AiChatNew })
+            v.describe(0u8, if notes { "New note, ⌘N" } else { "New conversation, ⌘N" })
+        }
+        v.scroll("scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                if rows.is_empty() {
+                    let empty = if !query.is_empty() { "No matches" } else if notes { "No notes yet" } else { "No chats yet" }
+                    v.text_box("empty", empty, .Fill, .Hug, v.style(style_subtitle(dark).with_pad_xy(8.0, 6.0)))
+                }
+                for j in 0u64..rows.len() {
+                    let i = rows[j]
+                    let active = cursor == .Some(j)
+                    let color = if active { col_accent(dark) } else { col_symbol(dark) }
+                    let row = style_row(active, dark).with_pad_xy(8.0, 7.0)
+                    let title_st = v.style(style_title(dark).with_font(ui.Font.sized(13.0, ui.FACE_MEDIUM))
+                        .with_color(if active { col_text_primary(dark) } else { col_text_secondary(dark) }))
+                    v.row_at("row", i, ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 7.0, style: v.style(row) }) { mut v =>
+                        if notes {
+                            let n = s.notes.notes[i]
+                            let title = core.derive_note_title(n.body)
+                            v.on_click(Msg.NotesWinSelect { id: n.id })
+                            v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, title)
+                            symbol(mut v, "icon", if n.pinned { "pin" } else { "note.text" }, 15.0, color)
+                            v.text("title", fit_text(mut v, title, width - 61.0, 13.5), title_st)
+                        } else {
+                            let chat = s.ai_chats.conversations[i]
+                            v.on_click(Msg.AiChatSelect { id: chat.id })
+                            v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, chat.title)
+                            let icon = if s.chat_running == .Some(chat.id) { "ellipsis.bubble" } else { "bubble.left" }
+                            symbol(mut v, "icon", icon, 14.0, color)
+                            v.text_box("title", fit_text(mut v, chat.title, width - 92.0, 13.5), .Fill, .Hug, title_st)
+                            v.button_styled("delete", "×", v.style(style_bar_button(dark).with_pad_xy(8.0, 5.0)), Msg.AiChatDelete { id: chat.id })
+                            v.describe(0u8, "Delete ${chat.title}")
+                        }
+                    }
+                }
+            }
+        }
+        if !notes {
+            preference_rule(mut v, "rule", dark)
+            v.button_box("config", "AI settings…", .Fill, ui.Sizing.fixed(28.0), v.style(style_secondary_btn(dark)), Msg.OpenSettingsWin { tab: SettingsTab.Ai })
+        }
+    }
+}

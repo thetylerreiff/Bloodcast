@@ -56,3 +56,105 @@ test "crawl_dir indexes MemFs tree while honoring ignore list" {
         assert imgs[0u64].name == "photo.png"
     }
 }
+
+test "search handles scoped and partial paths with spaces and respects zero limit" {
+    let idx = FileIndex.new()
+    idx.add("/Users/ada/Documents/Team Notes", "Team Notes", true, 2i8)
+    idx.add("/Users/ada/Documents/Team Notes/Plan.md", "Plan.md", false, 1i8)
+    idx.add("/Users/ada/Downloads/Plan.md", "Plan.md", false, 2i8)
+    idx.add("/Users/bob/Documents/Team Notes/Other.md", "Other.md", false, 2i8)
+    let scoped = idx.search_from("~/Documents/Team Notes/", FileFilter.All, 5u64, "/Users/ada")
+    assert scoped.len() == 1u64 && scoped[0u64].name == "Plan.md"
+    let absolute = idx.search("/users/ada/documents/team notes", FileFilter.All, 5u64)
+    assert absolute.len() == 2u64 && absolute[0u64].is_dir
+    assert idx.search("Downloads/plan", FileFilter.Documents, 4u64).len() == 1u64
+    assert idx.search("", FileFilter.All, 0u64).is_empty()
+    assert idx.search_from("~", FileFilter.All, 10u64, "/Users/ada").len() == 3u64
+}
+
+test "trashing a folder removes only its subtree from search" {
+    let idx = FileIndex.new()
+    idx.add("/Downloads/Draft", "Draft", true, 0i8)
+    idx.add("/Downloads/Draft/Plan.md", "Plan.md", false, 0i8)
+    idx.add("/Downloads/Draft 2/Plan.md", "Plan.md", false, 0i8)
+    idx.remove_path("/Downloads/Draft")
+    assert idx.len() == 1u64
+    assert idx.search("plan", FileFilter.All, 10u64)[0u64].path == "/Downloads/Draft 2/Plan.md"
+}
+
+test "file relevance favors exact stems and word starts over directory depth" {
+    let idx = FileIndex.new()
+    idx.add("/Downloads/prebudget.pdf", "prebudget.pdf", false, 2i8)
+    idx.add("/Downloads/budgeting.pdf", "budgeting.pdf", false, 2i8)
+    idx.add("/Work/Plans/2026/Team Budget.pdf", "Team Budget.pdf", false, 0i8)
+    idx.add("/Work/Plans/2026/Budget.pdf", "Budget.pdf", false, 0i8)
+    let hits = idx.search("budget", FileFilter.All, 4u64)
+    assert hits[0u64].name == "Budget.pdf"
+    assert hits[1u64].name == "budgeting.pdf"
+    assert hits[2u64].name == "Team Budget.pdf"
+}
+
+test "multi word search prefers ordered names and allows folder hints in either order" {
+    let idx = FileIndex.new()
+    idx.add("/Downloads/budget_team.pdf", "budget_team.pdf", false, 2i8)
+    idx.add("/Work/team-budget.pdf", "team-budget.pdf", false, 0i8)
+    idx.add("/Work/Team/Reports/Budget.pdf", "Budget.pdf", false, 1i8)
+    idx.add("/Work/Team/Budget/Other.pdf", "Other.pdf", false, 2i8)
+    idx.add("/Other/Budget.pdf", "Budget.pdf", false, 2i8)
+    let forward = idx.search("team BUDGET", FileFilter.Documents, 5u64)
+    assert forward.len() == 3u64
+    assert forward[0u64].name == "team-budget.pdf"
+    assert forward[1u64].name == "budget_team.pdf"
+    assert forward[2u64].name == "Budget.pdf"
+    let reverse = idx.search("budget team", FileFilter.All, 5u64)
+    assert reverse.len() == 3u64
+    assert reverse[0u64].name == "budget_team.pdf"
+    assert reverse[2u64].name == "Budget.pdf"
+}
+
+test "scoped paths accept reordered partial filename terms without escaping the folder" {
+    let idx = FileIndex.new()
+    idx.add("/Users/ada/Team Notes/Q4-Budget-v2.pdf", "Q4-Budget-v2.pdf", false, 1i8)
+    idx.add("/Users/ada/Team Notes/old/Budget Q4.png", "Budget Q4.png", false, 0i8)
+    idx.add("/Users/ada/Team Notes Copy/Budget Q4.pdf", "Budget Q4.pdf", false, 2i8)
+    idx.add("/Users/bob/Team Notes/Budget Q4.pdf", "Budget Q4.pdf", false, 2i8)
+    let hits = idx.search_from("~/team NOTES/budg q4", FileFilter.Documents, 5u64, "/Users/ada")
+    assert hits.len() == 1u64 && hits[0u64].name == "Q4-Budget-v2.pdf"
+    assert idx.search("Team Notes/q4 budg", FileFilter.All, 10u64).len() == 3u64
+    assert idx.search("/Users/ada/Team Notes/budget", FileFilter.All, 10u64).len() == 2u64
+}
+
+test "limited search keeps late matches and deterministic ties after filtering" {
+    let idx = FileIndex.new()
+    for i in 0u64..250u64 {
+        idx.add("/Work/${i}/Report.pdf", "Report.pdf", false, 0i8)
+    }
+    idx.add("/B/Report.pdf", "Report.pdf", false, 0i8)
+    idx.add("/A/Report.pdf", "Report.pdf", false, 0i8)
+    idx.add("/A/Report", "Report", true, 2i8)
+    let hits = idx.search("report", FileFilter.Documents, 2u64)
+    assert hits.len() == 2u64 && hits[0u64].path == "/A/Report.pdf"
+    assert hits[1u64].path == "/B/Report.pdf"
+    assert idx.search("", FileFilter.All, 1u64)[0u64].is_dir
+}
+
+test "prepared terms preserve UTF-8, path metadata and separator-free masks" {
+    let .Some(q) = prepare_query("  ~/Résumé/Team\t  NOTES ") else { fail NotFound {} }
+    assert q.whole == "résumé team notes"
+    assert q.mask == compute_mask("résuméteamnotes")
+    assert (q.location ?? "") == "~/Résumé/Team\t  NOTES"
+    assert prepare_query("  ").is_none()
+}
+
+test "scoring favors a complete stem over a dotted backup and uses folded extensions" {
+    let idx = FileIndex.new()
+    idx.add("/Downloads/Report.old.PDF", "Report.old.PDF", false, 2i8)
+    idx.add("/Archive/2025/Report.PDF", "Report.PDF", false, 0i8)
+    idx.add("/Downloads/Report.PDF", "Report.PDF", true, 2i8)
+    idx.add("/Downloads/.pdf", ".pdf", false, 2i8)
+    let hits = idx.search("report", FileFilter.Documents, 5u64)
+    assert hits.len() == 2u64 && hits[0u64].name == "Report.PDF"
+    assert idx.search("", FileFilter.Documents, 5u64).len() == 2u64
+    assert path_extension("/Documents.v2/Report.PDF") == "pdf"
+    assert path_extension("Report.").is_empty()
+}

@@ -1,0 +1,90 @@
+namespace app;
+
+/// State shared by on-demand lookups. Empty results are distinct from denied access.
+@derive(Copy, Eq)
+pub enum LoadState { Idle, Loading, Ready, Denied, Unavailable, Failed }
+
+/// An opaque native token retains the original AX element. Never select by title or row number.
+@derive(std.Json)
+pub struct AccessItem {
+    pub token: u64
+    pub title: str
+    pub detail: str
+    pub app_path: str
+}
+
+priv fn access_mode(mode: core.PaletteMode) -> u64 {
+    match mode {
+        core.PaletteMode.WindowSwitcher => 1u64
+        core.PaletteMode.MenuSearch => 2u64
+        _ => 0u64
+    }
+}
+
+priv fn queue_access(mut s: BloodcastApp) {
+    let mode = access_mode(s.palette.mode)
+    if mode == 0u64 || s.access_state == LoadState.Loading { return }
+    s.access_items.clear()
+    s.access_source = mode
+    s.access_state = LoadState.Loading
+    s.palette.selection = 0u64
+    s.palette.status_message = ""
+    s.pending_actions.push(OsAction.ReadAccess { mode })
+}
+
+priv fn complete_access(mut s: BloodcastApp, mode: u64, status: u64, raw: str) {
+    if access_mode(s.palette.mode) != mode || s.access_state != LoadState.Loading { return }
+    s.access_state = if status == 2u64 { LoadState.Denied } else { LoadState.Failed }
+    if status != 1u64 { return }
+    s.access_items = try { std.json.decode<Vec<AccessItem>>(raw)? } catch { std.json.Bad { .. } => return }
+    s.access_state = LoadState.Ready
+    s.needs_scroll_sync = true
+}
+
+priv fn poll_access(mut s: BloodcastApp) -> bool needs { MacHost } {
+    let mode = access_mode(s.palette.mode)
+    if mode == 0u64 || s.access_state != LoadState.Loading { return false }
+    let status = MacHost.access_status(mode)
+    if status == 0u64 { return false }
+    let size = MacHost.access_length(mode)
+    let buffer = std.bytes.Bytes.zeroed(size)
+    let n = MacHost.access_read(mode, mut buffer.slice_mut(0u64, size))
+    buffer.truncate(n)
+    complete_access(mut s, mode, status, buffer.to_str() ?? "")
+    true
+}
+
+priv fn matching_access(s: BloodcastApp) -> Vec<u64> {
+    let q = std.text.trim_view(s.palette.query)
+    let out: Vec<u64> = []
+    for i in 0u64..s.access_items.len() {
+        let item = s.access_items[i]
+        if q.is_empty() || core.fuzzy_match(q, item.title).is_some() || core.fuzzy_match(q, item.detail).is_some() {
+            out.push(i)
+        }
+    }
+    out
+}
+
+priv fn activate_access(mut s: BloodcastApp) {
+    let items = matching_access(s)
+    if items.is_empty() || s.access_state != LoadState.Ready { return }
+    let token = s.access_items[items[s.palette.clamped_selection(items.len())]].token
+    s.pending_actions.push(OsAction.ActivateAccess { mode: access_mode(s.palette.mode), token })
+    // Activation now owns the token. Closing the list must not cancel it.
+    s.access_state = LoadState.Idle
+    s.access_items.clear()
+    dismiss_palette(mut s)
+}
+
+priv fn leave_lookup(mut s: BloodcastApp, mode: core.PaletteMode) {
+    let access = access_mode(mode)
+    // A hotkey may already have queued a lookup for the destination screen.
+    if access != 0u64 && access == s.access_source && s.access_state != LoadState.Idle {
+        s.pending_actions.push(OsAction.CancelAccess { mode: access })
+        s.access_state = LoadState.Idle
+        s.access_items.clear()
+    }
+    if mode == core.PaletteMode.Schedule && s.calendar_state == LoadState.Loading { cancel_job(mut s, JobKind.Calendar) }
+    if mode == core.PaletteMode.Dictionary { clear_definition(mut s) }
+}

@@ -4,13 +4,61 @@ namespace app;
 /// single-instance guard, menu bar NSStatusItem, wakeup pipe, Launch at Login, and Keychain.
 extern service MacHost {
     fn single_instance_check() -> u64 = "bloodcast_mac_single_instance_check"
+    fn watch_apps(roots: [u8]) -> u64 = "bloodcast_mac_watch_apps"
+    fn unwatch_apps() -> u64 = "bloodcast_mac_unwatch_apps"
+    fn begin_tracking() -> u64 = "bloodcast_mac_begin_tracking"
+    fn target_pid() -> u64 = "bloodcast_mac_target_pid"
+    fn target_name(mut out: [u8]) -> u64 = "bloodcast_mac_target_name"
+    fn bundle_id(path: [u8], mut out: [u8]) -> u64 = "bloodcast_mac_bundle_id"
+    fn open(target: [u8], reveal: u64) -> u64 = "bloodcast_mac_open"
+    fn update_apps(action: u64, keep: u64) -> u64 = "bloodcast_mac_update_apps"
+    fn music_player() -> u64 = "bloodcast_mac_music_player"
+    fn request_lock() -> u64 = "bloodcast_mac_request_lock"
+    fn system_start(power: u64, value: [u8]) -> u64 = "bloodcast_mac_system_start"
+    fn trash(path: [u8]) -> u64 = "bloodcast_mac_trash"
+    fn system_dark() -> u64 = "bloodcast_mac_system_dark"
+    fn clipboard_change() -> u64 = "bloodcast_mac_clipboard_change"
+    fn clipboard_source(change: u64, mut out: [u8]) -> u64 = "bloodcast_mac_clipboard_source"
+    fn paste(target: u64, change: u64, suffix: [u8]) -> u64 = "bloodcast_mac_paste"
+    fn editor_sync(host: u64, identity: u64, x: f32, y: f32, w: f32, h: f32, flags: u64, text: [u8], hint: [u8]) -> u64 = "bloodcast_mac_editor_sync"
+    fn editor_hide(host: u64) -> u64 = "bloodcast_mac_editor_hide"
+    fn editor_dirty_length(host: u64) -> u64 = "bloodcast_mac_editor_dirty_length"
+    fn editor_read(host: u64, mut out: [u8]) -> u64 = "bloodcast_mac_editor_read"
+    fn editor_insert(host: u64, text: [u8]) -> u64 = "bloodcast_mac_editor_insert"
+    fn ai_start(slot: u64, anthropic: u64, url: [u8], key: [u8], body: [u8]) -> u64 = "bloodcast_mac_ai_start"
+    fn script_start(script: [u8], argument: [u8]) -> u64 = "bloodcast_mac_script_start"
+    fn shortcuts_start(slot: u64, name: [u8]) -> u64 = "bloodcast_mac_shortcuts_start"
+    fn calendar_start() -> u64 = "bloodcast_mac_calendar_start"
+    fn dictionary_start(word: [u8]) -> u64 = "bloodcast_mac_dictionary_start"
+    fn access_start(mode: u64, pid: u64) -> u64 = "bloodcast_mac_access_start"
+    fn access_status(mode: u64) -> u64 = "bloodcast_mac_access_status"
+    fn access_length(mode: u64) -> u64 = "bloodcast_mac_access_length"
+    fn access_read(mode: u64, mut out: [u8]) -> u64 = "bloodcast_mac_access_read"
+    fn access_activate(mode: u64, token: u64) -> u64 = "bloodcast_mac_access_activate"
+    fn access_cancel(mode: u64) -> u64 = "bloodcast_mac_access_cancel"
+    fn preview_sync(host: u64, x: f32, y: f32, w: f32, h: f32, path: [u8], dark: u64) -> u64 = "bloodcast_mac_preview_sync"
+    fn preview_hide(host: u64) -> u64 = "bloodcast_mac_preview_hide"
+    fn window_start(mode: u64, pid: u64, paths: [u8]) -> u64 = "bloodcast_mac_window_start"
+    fn window_status() -> u64 = "bloodcast_mac_window_status"
+    fn window_length() -> u64 = "bloodcast_mac_window_length"
+    fn window_read(mut out: [u8]) -> u64 = "bloodcast_mac_window_read"
+    fn window_apply(frames: [u8]) -> u64 = "bloodcast_mac_window_apply"
+    fn window_cancel() -> u64 = "bloodcast_mac_window_cancel"
+    fn job_cancel(slot: u64) -> u64 = "bloodcast_mac_job_cancel"
+    fn job_status(slot: u64) -> u64 = "bloodcast_mac_job_status"
+    fn job_length(slot: u64) -> u64 = "bloodcast_mac_job_length"
+    fn job_read(slot: u64, mut out: [u8]) -> u64 = "bloodcast_mac_job_read"
+    fn feedback(message: [u8]) -> u64 = "bloodcast_mac_feedback"
     fn wake_fd() -> i32 = "bloodcast_mac_wake_fd"
     fn poll_action() -> u64 = "bloodcast_mac_poll_action"
-    fn status_item_init() -> u64 = "bloodcast_mac_status_item_init"
+    fn prepare_dock(dock: u64) -> u64 = "bloodcast_mac_prepare_dock"
+    fn set_icons(dock: u64, menu: u64) -> u64 = "bloodcast_mac_set_icons"
+    fn quit_requested() -> u64 = "bloodcast_mac_quit_requested"
     fn status_item_set_hyper(label: [u8]) -> u64 = "bloodcast_mac_status_item_set_hyper"
     fn login_item_status() -> u64 = "bloodcast_mac_login_item_status"
     fn login_item_set(enable: u64) -> u64 = "bloodcast_mac_login_item_set"
-    fn keychain_set(account: [u8], secret: [u8]) -> u64 = "bloodcast_mac_keychain_set"
+    fn keychain_has(account: [u8]) -> u64 = "bloodcast_mac_keychain_has"
+    fn keychain_prompt(host: u64, account: [u8], label: [u8]) -> u64 = "bloodcast_mac_keychain_prompt"
     fn keychain_get(account: [u8], mut out: [u8]) -> u64 = "bloodcast_mac_keychain_get"
     fn keychain_delete(account: [u8]) -> u64 = "bloodcast_mac_keychain_delete"
 }
@@ -22,8 +70,8 @@ pub fn keychain_read_str(account: str) -> Option<str> needs { MacHost } {
     }
     let acct = std.bytes.Bytes.with_capacity(account.len())
     acct.push_str(account)
-    let buf = std.bytes.Bytes.zeroed(1024u64)
-    let n = MacHost.keychain_get(acct.view_of(), mut buf.slice_mut(0u64, 1024u64))
+    let buf = std.bytes.Bytes.zeroed(8192u64)
+    let n = MacHost.keychain_get(acct.view_of(), mut buf.slice_mut(0u64, 8192u64))
     if n == 0u64 {
         return .None
     }
@@ -36,25 +84,47 @@ pub fn keychain_read_str(account: str) -> Option<str> needs { MacHost } {
     if val.is_empty() { .None } else { .Some(move val) }
 }
 
-/// Safe UTF-8 wrapper for storing (or removing, if empty) an AI API key in macOS Keychain.
-pub fn keychain_write_str(account: str, secret: str) -> bool needs { MacHost } {
-    if account.is_empty() {
-        return false
-    }
-    let acct = std.bytes.Bytes.with_capacity(account.len())
-    acct.push_str(account)
-    let trimmed = secret.trim()
-    if trimmed.is_empty() {
-        return MacHost.keychain_delete(acct.view_of()) != 0u64
-    }
-    let val = std.bytes.Bytes.with_capacity(trimmed.len())
-    val.push_str(trimmed)
-    MacHost.keychain_set(acct.view_of(), val.view_of()) != 0u64
-}
-
 /// Update the native macOS menu bar item's Hyper Key status label.
 pub fn status_item_update_hyper(label: str) needs { MacHost } {
     let raw = std.bytes.Bytes.with_capacity(label.len())
     raw.push_str(label)
     let _ = MacHost.status_item_set_hyper(raw.view_of())
+}
+
+priv fn observed_app_name(change: Option<u64>) -> str needs { MacHost } {
+    let out = std.bytes.Bytes.zeroed(1024u64)
+    let n = if change is .Some(rev) {
+        MacHost.clipboard_source(rev, mut out.slice_mut(0u64, 1024u64))
+    } else {
+        MacHost.target_name(mut out.slice_mut(0u64, 1024u64))
+    }
+    out.truncate(n)
+    out.to_str() ?? ""
+}
+
+priv fn capture_target(mut s: BloodcastApp) needs { MacHost } {
+    s.target_pid = MacHost.target_pid()
+    s.frontmost_app = observed_app_name(.None)
+}
+
+priv fn native_bytes(value: str) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.with_capacity(value.len())
+    bytes.push_str(value)
+    bytes
+}
+
+priv fn app_bundle_id(path: str) -> str needs { MacHost } {
+    let out = std.bytes.Bytes.zeroed(512u64)
+    let n = MacHost.bundle_id(native_bytes(path).view_of(), mut out.slice_mut(0u64, 512u64))
+    out.truncate(n)
+    out.to_str() ?? ""
+}
+
+/// Call only with concise, non-sensitive messages. User-entered paths and content stay in the panel.
+priv fn feedback(mut s: BloodcastApp, message: str) needs { MacHost } {
+    if s.palette_visible {
+        s.palette.status_message = message.clone()
+    } else {
+        let _ = MacHost.feedback(native_bytes(message).view_of())
+    }
 }

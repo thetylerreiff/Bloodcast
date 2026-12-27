@@ -397,13 +397,13 @@ pub fn system_action_catalog() -> Vec<SystemActionDef> {
         SystemActionDef {
             id: SystemActionID.ToggleBluetooth
             slug: "toggle-bluetooth"
-            name: "Toggle Bluetooth"
-            subtitle: "Open Bluetooth settings or toggle radio power"
+            name: "Open Bluetooth Settings"
+            subtitle: "Manage Bluetooth power and connected devices"
             badge: "dot.radiowaves.left.and.right"
             confirmation: ActionConfirmation.None
             confirm_title: ""
             confirm_message: ""
-            keywords: ["wireless", "headphones", "bluetooth"]
+            keywords: ["wireless", "headphones", "bluetooth", "toggle bluetooth"]
         }
     ]
 }

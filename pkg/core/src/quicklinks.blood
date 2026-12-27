@@ -145,13 +145,24 @@ pub fn detect_destination(raw: str, home_dir: str) -> Option<QuicklinkDestinatio
         return .Some(QuicklinkDestination.Path { path: "${home_dir}${tail}" })
     }
     if extract_scheme(trimmed) is .Some(scheme) {
+        if scheme == "http" || scheme == "https" {
+            let start = scheme.len() + 3u64
+            if !trimmed.starts_with("${scheme}://") && !ascii_fold(trimmed).starts_with("${scheme}://") { return .None }
+            if trimmed.len() <= start || trimmed.byte(start) == '/' || trimmed.byte(start) == ' '
+                || trimmed.byte(start) == '?' || trimmed.byte(start) == '#' { return .None }
+        }
         let cleaned = trimmed.replace(" ", "%20")
         if scheme == "file" {
-            if cleaned.starts_with("file://") {
-                let p: view str = cleaned[7u64..cleaned.len()]
-                return .Some(QuicklinkDestination.Path { path: p.to_owned() })
-            }
-            return .None
+            // NSWorkspace receives a filesystem path. Decode URL escapes exactly once,
+            // leaving plus signs and ordinary non-URL paths alone.
+            let url = try { std.url.parse_view(cleaned)? } catch { std.Malformed { .. } => return .None }
+            if !url.userinfo.is_empty() || url.port.is_some()
+                || (!url.host.is_empty() && !std.text.eq_ignore_ascii_case(url.host, "localhost"))
+                || url.path.is_empty() || url.path.byte(0u64) != '/' { return .None }
+            let path = ""
+            try { std.url.decode_segment(url.path.to_owned(), mut path)? } catch { std.Malformed { .. } => return .None }
+            for i in 0u64..path.len() { if path.byte(i) == 0u8 { return .None } }
+            return .Some(QuicklinkDestination.Path { path: move path })
         }
         if scheme == "http" || scheme == "https" {
             return .Some(QuicklinkDestination.Web { url: move cleaned })
@@ -178,10 +189,30 @@ pub struct Quicklink {
 
 /// Resolve a quicklink's `{query}` placeholder (percent-encoding web URLs, keeping local paths raw).
 pub fn resolve_quicklink(ql: Quicklink, query_arg: str, home_dir: str) -> Option<QuicklinkDestination> {
-    let is_local = ql.link.starts_with("/") || ql.link.starts_with("~")
-    let sub = if is_local { query_arg.clone() } else { percent_encode(query_arg) }
-    let expanded = ql.link.replace("{query}", sub)
-    detect_destination(expanded, home_dir)
+    let args: Map<str, str> = Map.new()
+    for name in move argument_names(ql.link) {
+        args.insert(move name, query_arg.clone())
+    }
+    resolve_quicklink_arguments(ql, args, home_dir)
+}
+
+/// Substitute only explicit arguments in links. Dynamic snippet data stays out of URLs.
+pub fn resolve_quicklink_arguments(ql: Quicklink, args: Map<str, str>, home_dir: str) -> Option<QuicklinkDestination> {
+    resolve_link(ql.link, args, home_dir)
+}
+
+/// Validate a template after substituting a harmless value for each required argument.
+pub fn valid_quicklink_template(link: str, home_dir: str) -> bool {
+    let args: Map<str, str> = Map.new()
+    for name in move argument_names(link) { args.insert(move name, "example") }
+    resolve_link(link, args, home_dir).is_some()
+}
+
+priv fn resolve_link(link: str, args: Map<str, str>, home_dir: str) -> Option<QuicklinkDestination> {
+    let local = link.starts_with("/") || link.starts_with("~")
+    let result = expand_values(link, empty_expansion(), args, !local, ExpansionMode.Arguments)
+    if !result.missing_arguments.is_empty() { return .None }
+    detect_destination(result.text, home_dir)
 }
 
 @derive(std.Json)
@@ -195,7 +226,7 @@ pub fn QuicklinkStore.new() -> QuicklinkStore {
 }
 
 pub fn Quicklink.has_placeholder(ql: Quicklink) -> bool {
-    ql.link.contains("{query}") || ql.link.contains("{argument}")
+    !argument_names(ql.link).is_empty()
 }
 
 pub fn QuicklinkStore.add(mut store: QuicklinkStore, name: str, link: str, alias: str) -> u64 {
@@ -274,20 +305,19 @@ pub fn load_quicklinks(path: str) -> QuicklinkStore needs { std.sys.Fs } {
 }
 
 pub fn QuicklinkStore.search(store: QuicklinkStore, query: str) -> Vec<Quicklink> {
-    let q = query.trim()
     let out: Vec<Quicklink> = []
-    for item in store.items {
-        if q.is_empty()
-            || fuzzy_match(q, item.name).is_some()
-            || fuzzy_match(q, item.alias).is_some()
-            || fuzzy_match(q, item.link).is_some()
-        {
-            out.push(Quicklink {
-                id: item.id
-                name: item.name.clone()
-                link: item.link.clone()
-                alias: item.alias.clone()
-            })
+    for i in move store.search_indices(query, Map.new()) { out.push(store.items[i].clone()) }
+    out
+}
+
+pub fn QuicklinkStore.search_indices(store: QuicklinkStore, query: str, aliases: Map<str, str>) -> Vec<u64> {
+    let q = std.text.trim_view(query)
+    let out: Vec<u64> = []
+    for i in 0u64..store.items.len() {
+        let item = store.items[i]
+        if q.is_empty() || match_trimmed(q, item.name).is_some() || alias_matches(q, aliases, "quicklink", item.id, item.alias)
+            || match_trimmed(q, item.link).is_some() {
+            out.push(i)
         }
     }
     out

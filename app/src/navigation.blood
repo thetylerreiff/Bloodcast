@@ -1,0 +1,367 @@
+namespace app;
+
+/// The same binding powers the action panel keycap and the direct shortcut.
+pub struct ActionShortcut {
+    pub key: ui.KeyIn
+    pub mods: ui.Mods
+    pub label: str
+}
+
+priv fn action_symbol(kind: MenuActionKind) -> str {
+    match kind {
+        MenuActionKind.PrimaryActivate => "return"
+        MenuActionKind.RevealInFinder => "folder"
+        MenuActionKind.QuickLook => "eye"
+        MenuActionKind.CopyPathOrTarget | MenuActionKind.CopySelection => "doc.on.doc"
+        MenuActionKind.PasteSelection => "doc.on.clipboard"
+        MenuActionKind.ToggleFavorite => "star"
+        MenuActionKind.SetAlias => "tag"
+        MenuActionKind.SetHotkey => "keyboard"
+        MenuActionKind.ResetEntryRanking => "clock.arrow.circlepath"
+        MenuActionKind.HideFromSearch => "eye.slash"
+        MenuActionKind.ToggleClipPin | MenuActionKind.ToggleEmojiPin => "pin"
+        MenuActionKind.NewSnippet | MenuActionKind.NewQuicklink | MenuActionKind.NewNote | MenuActionKind.NewCustomCommand => "plus"
+        MenuActionKind.EditSnippet | MenuActionKind.EditQuicklink | MenuActionKind.EditNote | MenuActionKind.EditCustomCommand => "pencil"
+        MenuActionKind.DeleteSnippet | MenuActionKind.DeleteQuicklink | MenuActionKind.DeleteNote | MenuActionKind.DeleteCustomCommand
+        | MenuActionKind.OpenUninstall | MenuActionKind.DeleteClip | MenuActionKind.ClearUnpinnedClips | MenuActionKind.MoveFileToTrash => "trash"
+        MenuActionKind.OpenSettingsWindow => "slider.horizontal.3"
+        MenuActionKind.OpenNotesWindow => "note.text"
+        MenuActionKind.OpenAiChatWindow => "bubble.left"
+        MenuActionKind.RerunCommand | MenuActionKind.RefreshResults => "arrow.clockwise"
+        MenuActionKind.StopJob => "stop.circle"
+        MenuActionKind.ToggleAppearanceMode => "circle.lefthalf.filled"
+        MenuActionKind.ExportBackup => "square.and.arrow.up"
+        MenuActionKind.ImportBackup => "square.and.arrow.down"
+        MenuActionKind.OpenAbout => "info.circle"
+        MenuActionKind.QuitApp => "power"
+    }
+}
+
+pub fn action_shortcut(kind: MenuActionKind) -> Option<ActionShortcut> {
+    let cmd = ui.Mods { cmd: true }
+    let shift_cmd = ui.Mods { cmd: true, shift: true }
+    match kind {
+        MenuActionKind.CopySelection | MenuActionKind.PasteSelection =>
+            .Some(ActionShortcut { key: .Enter, mods: cmd, label: "⌘↵" })
+        MenuActionKind.StopJob => .Some(ActionShortcut { key: .Char { ch: '.' }, mods: cmd, label: "⌘." })
+        MenuActionKind.RefreshResults | MenuActionKind.RerunCommand | MenuActionKind.RevealInFinder => .Some(ActionShortcut { key: .Char { ch: 'r' }, mods: cmd, label: "⌘R" })
+        MenuActionKind.QuickLook => .Some(ActionShortcut { key: .Char { ch: 'y' }, mods: cmd, label: "⌘Y" })
+        MenuActionKind.CopyPathOrTarget => .Some(ActionShortcut { key: .Char { ch: 'c' }, mods: shift_cmd, label: "⇧⌘C" })
+        MenuActionKind.ToggleFavorite => .Some(ActionShortcut { key: .Char { ch: 'f' }, mods: cmd, label: "⌘F" })
+        MenuActionKind.HideFromSearch => .Some(ActionShortcut { key: .Char { ch: 'h' }, mods: shift_cmd, label: "⇧⌘H" })
+        MenuActionKind.ToggleClipPin | MenuActionKind.ToggleEmojiPin =>
+            .Some(ActionShortcut { key: .Char { ch: '.' }, mods: cmd, label: "⌘." })
+        MenuActionKind.NewSnippet | MenuActionKind.NewQuicklink | MenuActionKind.NewNote | MenuActionKind.NewCustomCommand =>
+            .Some(ActionShortcut { key: .Char { ch: 'n' }, mods: cmd, label: "⌘N" })
+        MenuActionKind.EditSnippet | MenuActionKind.EditQuicklink | MenuActionKind.EditNote | MenuActionKind.EditCustomCommand =>
+            .Some(ActionShortcut { key: .Char { ch: 'e' }, mods: cmd, label: "⌘E" })
+        MenuActionKind.DeleteSnippet | MenuActionKind.DeleteQuicklink | MenuActionKind.DeleteNote
+        | MenuActionKind.DeleteCustomCommand | MenuActionKind.DeleteClip | MenuActionKind.MoveFileToTrash =>
+            .Some(ActionShortcut { key: .Char { ch: 'x' }, mods: ui.Mods { ctrl: true }, label: "⌃X" })
+        MenuActionKind.OpenSettingsWindow => .Some(ActionShortcut { key: .Char { ch: ',' }, mods: cmd, label: "⌘," })
+        MenuActionKind.QuitApp => .Some(ActionShortcut { key: .Char { ch: 'q' }, mods: cmd, label: "⌘Q" })
+        _ => .None
+    }
+}
+
+pub fn editing_binding(s: BloodcastApp) -> bool {
+    s.open_menu == OpenMenu.SetAlias || s.open_menu == OpenMenu.SetHotkey
+}
+
+pub fn editor_mode(mode: core.PaletteMode) -> bool {
+    match mode {
+        core.PaletteMode.SnippetEditor | core.PaletteMode.QuicklinkEditor
+        | core.PaletteMode.CustomCommandEditor | core.PaletteMode.NoteEditor => true
+        _ => false
+    }
+}
+
+pub fn palette_focus_id(s: BloodcastApp) -> ui.Id {
+    let stack = ui.key("palette_stack")
+    if s.confirm_dialog.is_some() { return stack.child("dlg_backdrop").child("dlg_card").child("dlg_btns").child("dlg_cancel") }
+    if s.open_menu != OpenMenu.None {
+        return stack.child("menu_backdrop").child("menu_align").child("menu_card").child("menu_filter")
+    }
+    let host = stack.child("palette_body").child("screen_host")
+    if s.prompt.is_some() { return stack.child("palette_body").child("header").child("argument") }
+    match s.palette.mode {
+        core.PaletteMode.SnippetEditor => host.child("sn_form").child("snf_top").child("snf_name").child("sn_in_name")
+        core.PaletteMode.QuicklinkEditor => host.child("ql_form").child("qlf_top").child("qlf_n").child("ql_in_n")
+        core.PaletteMode.CustomCommandEditor => host.child("cc_form").child("cc_in_n")
+        core.PaletteMode.NoteEditor => host.child("nt_form").child("nt_in_body")
+        core.PaletteMode.About | core.PaletteMode.Uninstall => ui.Id.none()
+        _ => search_field_id()
+    }
+}
+
+// Blood routes hotkeys through the active modal scope, even while the window is hidden.
+priv fn bind_global_hotkeys(mut v: ui.View<Msg>, s: BloodcastApp) {
+    let plain = ui.Mods {}
+    v.key(.Hotkey { id: 1u32 }, plain, Msg.TogglePaletteVisibility)
+    for i in 0u64..s.settings.app_hotkeys.len() {
+        v.key(.Hotkey { id: (100u64 + i).to_u32() }, plain, Msg.RunAppHotkey { slot: i })
+    }
+}
+
+pub fn bind_palette_keys(mut v: ui.View<Msg>, s: BloodcastApp) {
+    let plain = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    if s.open_menu != OpenMenu.None || s.confirm_dialog.is_some() { return }
+    bind_global_hotkeys(mut v, s)
+    v.key(.Escape, plain, Msg.BackOrClear)
+    v.key(.Escape, cmd, Msg.PopToRoot)
+    v.key(.Char { ch: 'w' }, cmd, Msg.Dismiss)
+    v.key(.Char { ch: 'k' }, cmd, Msg.ToggleActionsMenu)
+    v.key(.Char { ch: ',' }, cmd, Msg.OpenSettingsWin { tab: s.settings_tab })
+    v.key(.Char { ch: 'q' }, cmd, Msg.Quit)
+    if editor_mode(s.palette.mode) {
+        v.key(.Char { ch: 's' }, cmd, Msg.Activate)
+        v.key(.Enter, cmd, Msg.Activate)
+        return
+    }
+    if s.prompt.is_some() { return }
+    v.key(.Up, plain, Msg.MoveUp)
+    v.key(.Down, plain, Msg.MoveDown)
+    v.key(.Enter, plain, Msg.Activate)
+    v.key(.Char { ch: 'p' }, ui.Mods { ctrl: true }, Msg.MoveUp)
+    v.key(.Char { ch: 'n' }, ui.Mods { ctrl: true }, Msg.MoveDown)
+    v.key(.Up, ui.Mods { opt: true }, Msg.JumpPage { down: false })
+    v.key(.Down, ui.Mods { opt: true }, Msg.JumpPage { down: true })
+    v.key(.PageUp, plain, Msg.JumpPage { down: false })
+    v.key(.PageDown, plain, Msg.JumpPage { down: true })
+    v.key(.Up, cmd, Msg.JumpSection { down: false })
+    v.key(.Down, cmd, Msg.JumpSection { down: true })
+    if s.palette.mode == core.PaletteMode.Launcher {
+        for i in 1u64..=9u64 {
+            v.key(.Char { ch: '0' + i.to_u32() }, cmd, Msg.RunFavoriteSlot { slot: i.to_u8() })
+        }
+        v.key(.Up, ui.Mods { cmd: true, shift: true }, Msg.MoveFavorite { down: false })
+        v.key(.Down, ui.Mods { cmd: true, shift: true }, Msg.MoveFavorite { down: true })
+    }
+    if s.palette.mode == core.PaletteMode.Launcher || s.palette.mode == core.PaletteMode.Clipboard || s.palette.mode == core.PaletteMode.QuickAI {
+        v.key(.Tab, plain, Msg.TabPressed)
+    }
+    let actions = build_contextual_actions(s)
+    for item in actions {
+        if action_shortcut(item.kind) is .Some(key) {
+            v.key(key.key, key.mods, Msg.RunMenuAction { kind: item.kind })
+        }
+    }
+}
+
+pub fn bind_search_keys(mut v: ui.View<Msg>, s: BloodcastApp) {
+    let plain = ui.Mods {}
+    v.on_key(.Escape, plain, Msg.BackOrClear)
+    v.on_key(.Up, plain, Msg.MoveUp)
+    v.on_key(.Down, plain, Msg.MoveDown)
+    v.on_key(.Enter, plain, Msg.Activate)
+    if s.palette.mode == core.PaletteMode.Launcher || s.palette.mode == core.PaletteMode.Clipboard || s.palette.mode == core.PaletteMode.QuickAI {
+        v.on_key(.Tab, plain, Msg.TabPressed)
+    }
+    if s.palette.mode == core.PaletteMode.Emoji {
+        v.on_key(.Left, ui.Mods { ctrl: true }, Msg.MoveHorizontal { delta: -1 })
+        v.on_key(.Right, ui.Mods { ctrl: true }, Msg.MoveHorizontal { delta: 1 })
+    }
+    if s.palette.query.is_empty() && s.palette.mode != core.PaletteMode.Launcher {
+        v.on_key(.Backspace, plain, Msg.GoBack)
+        if s.palette.mode == core.PaletteMode.Emoji {
+            v.on_key(.Left, plain, Msg.MoveHorizontal { delta: -1 })
+            v.on_key(.Right, plain, Msg.MoveHorizontal { delta: 1 })
+        }
+    }
+}
+
+pub const EMOJI_COLUMNS: u64 = 10
+
+priv fn move_selection(mut s: BloodcastApp, down: bool) {
+    if s.open_menu != OpenMenu.None {
+        let n = active_menu_items(s).len()
+        if n > 0u64 {
+            s.menu_selection = if down { (s.menu_selection + 1u64) % n } else { (s.menu_selection + n - 1u64) % n }
+            s.needs_scroll_sync = true
+        }
+        return
+    }
+    if !s.preview_path.is_empty() { move_preview(mut s, down); return }
+    if palette_collapsed(s) {
+        s.compact_expanded = true
+        s.needs_scroll_sync = true
+        return
+    }
+    let count = current_row_count(s)
+    if count == 0u64 { return }
+    if s.palette.mode == core.PaletteMode.Emoji {
+        let i = s.palette.clamped_selection(count)
+        let col = i % EMOJI_COLUMNS
+        let last_row = ((count - 1u64) / EMOJI_COLUMNS) * EMOJI_COLUMNS
+        if down {
+            s.palette.selection = if i >= last_row { col } else { std.num.min(i + EMOJI_COLUMNS, count - 1u64) }
+        } else {
+            s.palette.selection = if i < EMOJI_COLUMNS { std.num.min(last_row + col, count - 1u64) } else { i - EMOJI_COLUMNS }
+        }
+    } else {
+        s.palette.move_selection(if down { 1 } else { -1 }, count)
+    }
+    s.needs_scroll_sync = true
+}
+
+priv fn jump_results(mut s: BloodcastApp, down: bool, by_section: bool) {
+    let n = current_row_count(s)
+    if n == 0u64 { return }
+    s.compact_expanded = true
+    let i = s.palette.clamped_selection(n)
+    if by_section && s.palette.mode == core.PaletteMode.Launcher {
+        if down {
+            let section = s.ranked_cache[i].section
+            while i + 1u64 < n && s.ranked_cache[i].section == section { i += 1u64 }
+        } else if i > 0u64 {
+            i -= 1u64
+            while i > 0u64 && s.ranked_cache[i - 1u64].section == s.ranked_cache[i].section { i -= 1u64 }
+        }
+    } else {
+        let step = if by_section { n } else if s.palette.mode == core.PaletteMode.Emoji { EMOJI_COLUMNS * 4u64 } else { 7u64 }
+        i = if down { std.num.min(i + step, n - 1u64) } else if i > step { i - step } else { 0u64 }
+    }
+    s.palette.selection = i
+    s.needs_scroll_sync = true
+}
+
+priv fn move_favorite(mut s: BloodcastApp, down: bool) {
+    if s.palette.mode != core.PaletteMode.Launcher || !s.palette.query.is_empty() { return }
+    let .Some(e) = selected_entry(s) else { return }
+    let id = e.id.clone()
+    for i in 0u64..s.settings.favorites.len() {
+        if s.settings.favorites[i] != id { continue }
+        if (down && i + 1u64 >= s.settings.favorites.len()) || (!down && i == 0u64) { return }
+        let other = if down { i + 1u64 } else { i - 1u64 }
+        s.settings.favorites[i] = s.settings.favorites[other].clone()
+        s.settings.favorites[other] = id.clone()
+        s.pending_actions.push(OsAction.SaveSettings)
+        refresh_launcher_cache(mut s)
+        for j in 0u64..s.ranked_cache.len() {
+            if s.ranked_cache[j].entry.id == id { s.palette.selection = j; break }
+        }
+        s.needs_scroll_sync = true
+        return
+    }
+}
+
+/// A name or ID is unambiguous. An abbreviated name must identify one entry.
+priv fn binding_target(s: BloodcastApp, query: str) -> Option<core.AppEntry> {
+    if query.is_empty() { return .None }
+    let catalog = s.catalog.view_of()
+    let folded = core.ascii_fold(query)
+    let prefix: Option<u64> = .None
+    let ambiguous = false
+    for i in 0u64..catalog.len() {
+        let e = catalog[i]
+        let name = core.ascii_fold(e.name)
+        if e.id == query || name == folded { return .Some(e.clone()) }
+        if name.starts_with(folded) {
+            if prefix.is_some() { ambiguous = true }
+            prefix = .Some(i)
+        }
+    }
+    if !ambiguous && prefix is .Some(i) { return .Some(catalog[i].clone()) }
+    .None
+}
+
+priv fn alias_error(s: BloodcastApp, id: str, value: str) -> Option<str> {
+    if value.is_empty() { return .None }
+    let folded = core.ascii_fold(value)
+    let entries = s.catalog.view_of()
+    for e in entries {
+        // A default alias may become active again when an override is removed.
+        if e.id != id && (core.ascii_fold(e.default_alias) == folded
+            || core.ascii_fold(core.entry_alias(e, s.settings.aliases)) == folded) {
+            return .Some("Already used by ${e.name}.")
+        }
+    }
+    .None
+}
+
+priv fn display_name(entries: [core.AppEntry], id: str) -> str {
+    for e in entries { if e.id == id { return e.name.clone() } }
+    let parts = id.split("/")
+    if parts.is_empty() { return "Unavailable item" }
+    let base = parts[parts.len() - 1u64]
+    if app_bundle_path(base) {
+        let stem: view str = base[0u64..(base.len() - 4u64)]
+        return stem.to_owned()
+    }
+    "Unavailable item"
+}
+
+priv fn save_binding(mut s: BloodcastApp) {
+    let .Some(entry) = selected_entry(s) else { return }
+    let e = entry.to_owned()
+    let value = s.menu_query.trim()
+    if s.open_menu == OpenMenu.SetAlias {
+        if alias_error(s, e.id, value) is .Some(error) {
+            s.menu_error = move error
+            return
+        }
+        s.settings.set_alias(e.id, value)
+        s.palette.status_message = if value.is_empty() { "Alias removed" } else { "Alias saved" }
+    } else if value.is_empty() {
+        s.settings.remove_app_hotkey(e.id)
+        s.palette.status_message = "Hotkey removed"
+    } else {
+        if s.settings.hotkey_error(e.id, value) is .Some(error) {
+            s.menu_error = move error
+            return
+        }
+        let _ = s.settings.set_app_hotkey(core.AppHotkey {
+            entry_id: e.id
+            name: e.name
+            target: if e.kind == core.EntryKind.Application { e.target } else { "" }
+            shortcut: move value
+        })
+        s.palette.status_message = "Hotkey saved"
+    }
+    s.pending_actions.push(OsAction.SaveSettings)
+    s.menu_query = ""
+    s.open_menu = OpenMenu.None
+}
+
+priv fn settings_search_id() -> ui.Id {
+    ui.key("window").child("settings_root").child("sidebar").child("search_box").child("search")
+}
+
+priv fn matching_settings(raw: str) -> Vec<SettingsTab> {
+    let tabs: Vec<SettingsTab> = [
+        SettingsTab.General, SettingsTab.Appearance, SettingsTab.Launcher,
+        SettingsTab.Clipboard, SettingsTab.Snippets, SettingsTab.Quicklinks,
+        SettingsTab.FileSearch, SettingsTab.WindowManagement, SettingsTab.Ai,
+        SettingsTab.Backup, SettingsTab.About
+    ]
+    let query = core.ascii_fold(raw.trim())
+    if query.is_empty() { return tabs }
+    let terms = query.split(" ")
+    let matches: Vec<SettingsTab> = []
+    let related: Vec<SettingsTab> = []
+    for tab in tabs {
+        let keywords = match tab {
+            SettingsTab.General => "general launcher shortcut escape esc close back dock menu bar menubar icons system tray login startup hotkey keyboard shortcut hyper key caps lock input monitoring hide blur focus auto paste accessibility calculator suggestions learned ranking reset"
+            SettingsTab.Appearance => "appearance light dark system theme compact mode"
+            SettingsTab.Launcher => "launcher favorites favourites applications apps refresh hidden search aliases hotkeys global keyboard shortcuts commands"
+            SettingsTab.Clipboard => "clipboard history limit entries trim clear excluded apps privacy capture pause"
+            SettingsTab.Snippets => "snippets keywords template placeholders text expansion"
+            SettingsTab.Quicklinks => "quicklinks quick links alias url browser"
+            SettingsTab.FileSearch => "file search folders index refresh desktop documents downloads"
+            SettingsTab.WindowManagement => "windows window management layouts rooms gap split move resize"
+            SettingsTab.Ai => "ai chat model provider endpoint api key keychain openai anthropic ollama"
+            SettingsTab.Backup => "backup restore export import data"
+            SettingsTab.About => "about bloodcast version keyboard shortcuts help"
+        }
+        let found = for word in terms {
+            if !word.is_empty() && !keywords.contains(word) { break false }
+        } else { true }
+        if found {
+            let (_, label, _) = settings_section(tab)
+            if core.ascii_fold(label).starts_with(query) { matches.push(tab) } else { related.push(tab) }
+        }
+    }
+    for tab in related { matches.push(tab) }
+    matches
+}

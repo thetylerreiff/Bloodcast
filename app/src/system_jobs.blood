@@ -1,0 +1,151 @@
+namespace app;
+
+/// The command loop must remain responsive while macOS asks for Automation access.
+/// Only fixed scripts and validated levels reach the process bridge.
+@derive(Copy, Eq)
+pub enum SystemRead { None, OutputUp, OutputDown, Muted, Input, StageManager }
+
+pub struct SystemJob {
+    pub argument: str
+    pub success: str = ""
+    pub read: SystemRead = SystemRead.None
+    pub power: bool = false
+}
+
+priv fn set_output(pct: i64) -> SystemJob {
+    SystemJob { argument: "set volume output volume ${pct}", success: "Volume ${pct}%" }
+}
+
+priv fn system_process(id: core.SystemActionID) -> Option<SystemJob> {
+    match id {
+        core.SystemActionID.Sleep => .Some(SystemJob { argument: "sleepnow", power: true })
+        core.SystemActionID.SleepDisplays => .Some(SystemJob { argument: "displaysleepnow", power: true })
+        core.SystemActionID.Restart => .Some(SystemJob { argument: "tell application \"System Events\" to restart" })
+        core.SystemActionID.ShutDown => .Some(SystemJob { argument: "tell application \"System Events\" to shut down" })
+        core.SystemActionID.LogOut => .Some(SystemJob { argument: "tell application \"System Events\" to log out" })
+        core.SystemActionID.ToggleMute => .Some(SystemJob { argument: "output muted of (get volume settings)", read: SystemRead.Muted })
+        core.SystemActionID.ToggleMicrophoneMute => .Some(SystemJob { argument: "input volume of (get volume settings)", read: SystemRead.Input })
+        core.SystemActionID.VolumeUp => .Some(SystemJob { argument: "output volume of (get volume settings)", read: SystemRead.OutputUp })
+        core.SystemActionID.VolumeDown => .Some(SystemJob { argument: "output volume of (get volume settings)", read: SystemRead.OutputDown })
+        core.SystemActionID.Volume0 => .Some(set_output(0))
+        core.SystemActionID.Volume25 => .Some(set_output(25))
+        core.SystemActionID.Volume50 => .Some(set_output(50))
+        core.SystemActionID.Volume75 => .Some(set_output(75))
+        core.SystemActionID.Volume100 => .Some(set_output(100))
+        core.SystemActionID.ShowDesktop => .Some(SystemJob {
+            argument: "tell application \"System Events\" to key code 103"
+        })
+        core.SystemActionID.ToggleAppearance => .Some(SystemJob {
+            argument: "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode"
+        })
+        core.SystemActionID.ToggleStageManager => .Some(SystemJob {
+            argument: "do shell script \"/usr/bin/defaults read com.apple.WindowManager GloballyEnabled\""
+            read: SystemRead.StageManager
+        })
+        core.SystemActionID.EmptyTrash => .Some(SystemJob {
+            argument: "tell application \"Finder\" to empty trash"
+            success: "Trash emptied"
+        })
+        core.SystemActionID.EjectAllDisks => .Some(SystemJob {
+            argument: "tell application \"Finder\" to eject (every disk whose ejectable is true)"
+            success: "Eject requested"
+        })
+        core.SystemActionID.ToggleHiddenFiles => .Some(SystemJob {
+            argument: "tell application \"Finder\" to activate\ntell application \"System Events\" to tell process \"Finder\"\nif not frontmost then error \"Finder is unavailable\"\nkeystroke \".\" using {command down, shift down}\nend tell"
+        })
+        core.SystemActionID.DismissNotifications => .Some(SystemJob {
+            argument: "tell application \"System Events\" to tell process \"NotificationCenter\" to click every button of every window whose subrole is \"AXCloseButton\""
+        })
+        _ => .None
+    }
+}
+
+/// A failed read must never substitute a guessed value and change the wrong setting.
+priv fn system_followup(mut s: BloodcastApp, read: SystemRead, raw: str) -> Option<SystemJob> {
+    if read == SystemRead.Muted {
+        if raw == "true" { return .Some(SystemJob { argument: "set volume output muted false", success: "Sound on" }) }
+        if raw == "false" { return .Some(SystemJob { argument: "set volume output muted true", success: "Sound muted" }) }
+        return .None
+    }
+    if read == SystemRead.StageManager {
+        if raw != "0" && raw != "1" { return .None }
+        let enabled = if raw == "0" { "true" } else { "false" }
+        return .Some(SystemJob {
+            argument: "do shell script \"/usr/bin/defaults write com.apple.WindowManager GloballyEnabled -bool ${enabled}\""
+            success: if raw == "0" { "Stage Manager enabled" } else { "Stage Manager disabled" }
+        })
+    }
+    let level = try { std.num.parse_i64(raw)? } catch { std.Malformed { .. } => return .None, std.Overflow => return .None }
+    if level < 0 || level > 100 { return .None }
+    if read == SystemRead.Input {
+        if level > 0 { s.input_level = level }
+        let next_level = if level == 0 { s.input_level } else { 0 }
+        return .Some(SystemJob {
+            argument: "set volume input volume ${next_level}"
+            success: if next_level == 0 { "Microphone muted" } else { "Microphone level ${next_level}%" }
+        })
+    }
+    if read != SystemRead.OutputUp && read != SystemRead.OutputDown { return .None }
+    .Some(set_output(core.step_volume_5pct(level, read == SystemRead.OutputUp)))
+}
+
+priv fn launch_system_job(mut s: BloodcastApp, move job: SystemJob) needs { MacHost } {
+    if s.system_job.is_some() {
+        feedback(mut s, "A system command is still running")
+        return
+    }
+    let power = if job.power { 1u64 } else { 0u64 }
+    if MacHost.system_start(power, native_bytes(job.argument).view_of()) == 0u64 {
+        feedback(mut s, "Could not start this system command")
+        return
+    }
+    s.system_job = .Some(move job)
+}
+
+priv fn complete_system_job(mut s: BloodcastApp, ok: bool, raw: str) needs { MacHost } {
+    let .Some(job) = std.mem.take(mut s.system_job) else { return }
+    if !ok {
+        let message = if raw.contains("-1743") { "Allow Bloodcast in Privacy & Security → Automation" }
+            else if raw.contains("-1719") || raw.contains("assistive access") { "Allow Bloodcast in Privacy & Security → Accessibility" }
+            else if raw.contains("timed out") { "The system command timed out" }
+            else { "macOS couldn’t complete this command" }
+        feedback(mut s, message)
+    } else if job.read != SystemRead.None {
+        if system_followup(mut s, job.read, raw) is .Some(next_job) {
+            launch_system_job(mut s, move next_job)
+        } else {
+            feedback(mut s, "This setting is unavailable")
+        }
+    } else if !job.success.is_empty() { feedback(mut s, job.success) }
+}
+
+priv fn start_system_action(mut s: BloodcastApp, id: core.SystemActionID) needs { MacHost } {
+    match id {
+        core.SystemActionID.LockScreen => {
+            if MacHost.request_lock() == 0u64 { feedback(mut s, "Press ⌃⌘Q to lock your Mac. Bloodcast needs Accessibility access.") }
+        }
+        core.SystemActionID.OpenTrash | core.SystemActionID.ShowScreenSaver | core.SystemActionID.ToggleBluetooth => {
+            let target = if id == core.SystemActionID.OpenTrash { std.path.join(s.home_dir, ".Trash") }
+                else if id == core.SystemActionID.ToggleBluetooth { "x-apple.systempreferences:com.apple.BluetoothSettings" }
+                else { "/System/Library/CoreServices/ScreenSaverEngine.app" }
+            if !open_macos_target(target) { feedback(mut s, "Could not open the selected item") }
+        }
+        core.SystemActionID.HideOtherApps | core.SystemActionID.UnhideAllApps | core.SystemActionID.QuitAllApps => {
+            let mode = if id == core.SystemActionID.HideOtherApps { 1u64 } else if id == core.SystemActionID.UnhideAllApps { 2u64 } else { 3u64 }
+            if MacHost.update_apps(mode, s.target_pid) == 0u64 {
+                feedback(mut s, "Some applications were unavailable")
+            }
+        }
+        core.SystemActionID.PlayPause | core.SystemActionID.NextTrack | core.SystemActionID.PreviousTrack => {
+            let player = MacHost.music_player()
+            if player == 0u64 { feedback(mut s, "Open Music or Spotify first"); return }
+            let app = if player == 1u64 { "Spotify" } else { "Music" }
+            let action = if id == core.SystemActionID.PlayPause { "playpause" }
+                else if id == core.SystemActionID.NextTrack { "next track" } else { "previous track" }
+            launch_system_job(mut s, SystemJob { argument: "tell application \"${app}\" to ${action}" })
+        }
+        _ => {
+            if system_process(id) is .Some(job) { launch_system_job(mut s, move job) }
+        }
+    }
+}

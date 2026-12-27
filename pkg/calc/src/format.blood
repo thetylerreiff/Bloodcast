@@ -31,11 +31,14 @@ pub fn format_copy(value: f64) -> str {
     }
     let clean = if value == 0.0 { 0.0 } else { value }
     let abs_v = if clean < 0.0 { 0.0 - clean } else { clean }
-    let rounded = std.f64.round(clean)
-    let diff = if clean >= rounded { clean - rounded } else { rounded - clean }
-    if diff < 1.0e-9 && abs_v < 9.0e15 {
+    if abs_v > 0.0 && abs_v < 1.0e-6 {
+        let tiny = ""
+        std.text.push_f64_shortest(mut tiny, clean)
+        return tiny
+    }
+    if abs_v < 9.0e15 && clean == std.f64.trunc(clean) {
         let s = ""
-        std.text.push_i64(mut s, rounded.to_i64())
+        std.text.push_i64(mut s, clean.to_i64())
         return s
     }
     let raw = ""

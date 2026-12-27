@@ -1,0 +1,118 @@
+namespace app;
+
+/// Hold the stable item ID while the user answers. A refresh may change the result order.
+pub struct ArgumentPrompt {
+    pub kind: core.EntryKind
+    pub id: u64
+    pub name: str
+    pub paste: bool
+    pub names: Vec<str>
+    pub arguments: Vec<core.TemplateArgument>
+}
+
+priv fn start_item(mut s: BloodcastApp, kind: core.EntryKind, id: u64, paste: bool, move inline: Option<str>) {
+    let (name, names) = match kind {
+        core.EntryKind.Quicklink => {
+            let .Some(ql) = s.quicklinks.find_by_id(id) else { return }
+            (ql.name, core.argument_names(ql.link))
+        }
+        core.EntryKind.Snippet => {
+            let .Some(sn) = s.snippets.find_by_id(id) else { return }
+            (sn.name, core.argument_names(sn.text))
+        }
+        core.EntryKind.CustomCommand => {
+            let .Some(cc) = s.custom_commands.find_by_id(id) else { return }
+            let fields: Vec<str> = if cc.argument_name.is_empty() { [] } else { [cc.argument_name] }
+            (cc.name, move fields)
+        }
+        _ => return
+    }
+    let p = ArgumentPrompt { kind, id, paste, name: move name, names: move names, arguments: [] }
+    if !p.names.is_empty() && inline is .Some(value) {
+        p.arguments.push(core.TemplateArgument { name: p.names[0u64].clone(), value: move value })
+    }
+    advance_prompt(mut s, move p)
+}
+
+priv fn submit_argument(mut s: BloodcastApp) {
+    if s.prompt_value.trim().is_empty() {
+        s.palette.status_message = "Enter a value to continue"
+        return
+    }
+    let .Some(p) = std.mem.replace(mut s.prompt, .None) else { return }
+    let name = p.names[p.arguments.len()].clone()
+    let value = std.mem.replace(mut s.prompt_value, "")
+    p.arguments.push(core.TemplateArgument { name: move name, value: move value })
+    advance_prompt(mut s, move p)
+}
+
+priv fn destination_target(move dest: core.QuicklinkDestination) -> str {
+    match dest {
+        core.QuicklinkDestination.Web { url } => url
+        core.QuicklinkDestination.Network { url } => url
+        core.QuicklinkDestination.Deeplink { url } => url
+        core.QuicklinkDestination.Path { path } => path
+    }
+}
+
+priv fn advance_prompt(mut s: BloodcastApp, move p: ArgumentPrompt) {
+    s.palette.status_message = ""
+    if p.arguments.len() < p.names.len() {
+        s.prompt = .Some(move p)
+        s.prompt_value = ""
+        s.needs_focus_search = true
+        return
+    }
+    match p.kind {
+        core.EntryKind.Quicklink => {
+            let .Some(ql) = s.quicklinks.find_by_id(p.id) else { return }
+            let args = core.argument_map(p.arguments.view_of())
+            let .Some(dest) = core.resolve_quicklink_arguments(ql, args, s.home_dir) else {
+                s.palette.status_message = "Edit this quicklink to fix its destination"
+                return
+            }
+            let target = destination_target(move dest)
+            s.pending_actions.push(OsAction.OpenTarget { target: move target })
+            dismiss_palette(mut s)
+        }
+        core.EntryKind.Snippet => {
+            let .Some(sn) = s.snippets.find_by_id(p.id) else { return }
+            s.pending_actions.push(OsAction.ExpandAndPasteSnippet { template: sn.text, paste: p.paste, arguments: move p.arguments })
+            dismiss_palette(mut s)
+        }
+        core.EntryKind.CustomCommand => {
+            let .Some(cc) = s.custom_commands.find_by_id(p.id) else { return }
+            if p.arguments.is_empty() {
+                run_custom_command(mut s, cc, "")
+            } else {
+                run_custom_command(mut s, cc, p.arguments[0u64].value)
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn draw_argument_summary(mut v: ui.View<Msg>, p: ArgumentPrompt, dark: bool) {
+    let title = v.style(style_title(dark))
+    let sub = v.style(style_subtitle(dark))
+    v.col("arguments", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.text("name", preview_line(p.name, 60u64), v.style(style_heading(dark)))
+        v.scroll("argument_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("fields", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                for i in 0u64..p.names.len() {
+                    let active = i == p.arguments.len()
+                    v.row_at("row", i, ui.Box { w: .Fill, h: ui.Sizing.fixed(36.0), align: .Center, gap: 10.0, style: v.style(style_row(active, dark)) }) { mut v =>
+                        v.text("number", "${i + 1u64}", sub)
+                        v.text("field", preview_line(p.names[i], 30u64), title)
+                        if i < p.arguments.len() {
+                            v.text("value", preview_line(p.arguments[i].value, 40u64), sub)
+                        } else if active {
+                            v.text("hint", "Required", sub)
+                        }
+                    }
+                }
+            }
+        }
+        v.text("hint", "Press Esc to cancel", sub)
+    }
+}

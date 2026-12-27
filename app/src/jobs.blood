@@ -1,0 +1,271 @@
+namespace app;
+
+@derive(Copy, Eq)
+pub enum JobKind { Quick, Chat, Script, ListShortcuts, RunShortcut, Calendar, Dictionary, System }
+
+priv fn job_slot(kind: JobKind) -> u64 {
+    match kind {
+        JobKind.Quick => 1u64
+        JobKind.Chat => 2u64
+        JobKind.Script => 3u64
+        JobKind.ListShortcuts => 4u64
+        JobKind.RunShortcut => 5u64
+        JobKind.Calendar => 6u64
+        JobKind.Dictionary => 7u64
+        JobKind.System => 8u64
+    }
+}
+
+priv fn queue_script(mut s: BloodcastApp, name: str, script: str, arg: str, mode: core.CommandOutputMode) {
+    if s.command_busy {
+        s.palette.status_message = "A command is already running"
+        return
+    }
+    if script.trim().is_empty() { return }
+    s.last_shell_script = script.clone()
+    s.last_shell_argument = arg.clone()
+    s.cmd_output_title = name.clone()
+    s.cmd_output_text = ""
+    s.cmd_filtered = ""
+    s.command_busy = true
+    s.command_mode = mode
+    if mode == core.CommandOutputMode.FullOutput {
+        if s.palette.mode != core.PaletteMode.CommandOutput { s.palette.push(core.PaletteMode.CommandOutput) }
+        s.palette.set_query("")
+        s.needs_focus_search = true
+    } else if mode != core.CommandOutputMode.Silent {
+        s.palette.status_message = "Running ${name}…"
+    }
+    s.pending_actions.push(OsAction.RunShellCommand { title: name.clone(), script: script.clone(), arg1: arg.clone(), mode })
+}
+
+/// Only copy the matching lines the user sees, preserving their indentation.
+priv fn filter_output(output: str, query: str) -> str {
+    let needle = core.ascii_fold(query.trim())
+    if needle.is_empty() { return "" }
+    let lines: Vec<str> = []
+    for line in move output.lines() {
+        if core.ascii_fold(line).contains(needle) { lines.push(move line) }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn visible_command_output(s: BloodcastApp) -> view str {
+    if s.palette.query.trim().is_empty() { s.cmd_output_text } else { s.cmd_filtered }
+}
+
+priv fn complete_script(mut s: BloodcastApp, move result: CmdResult) {
+    if !s.command_busy { return }
+    s.command_busy = false
+    s.cmd_output_ok = result.ok
+    s.cmd_output_text = result.output
+    if s.command_mode == core.CommandOutputMode.FullOutput {
+        s.cmd_filtered = filter_output(s.cmd_output_text, s.palette.query)
+    } else if !s.cmd_output_ok {
+        s.palette.status_message = "Command failed. ${preview_line(s.cmd_output_text, 60u64)}"
+    } else if s.command_mode == core.CommandOutputMode.Inline {
+        if s.cmd_output_text.is_empty() {
+            s.palette.status_message = "Command returned no text"
+        } else {
+            s.pending_actions.push(OsAction.CopyToPasteboard { text: s.cmd_output_text.clone() })
+            s.palette.status_message = "Copied command output"
+        }
+    } else if s.command_mode == core.CommandOutputMode.Compact {
+        s.palette.status_message = if s.cmd_output_text.is_empty() { "Done" } else { preview_line(s.cmd_output_text, 80u64) }
+    }
+}
+
+priv fn ask_quick(mut s: BloodcastApp, prompt: str, action: Option<core.AiQuickAction>) {
+    if !s.settings.ai_config.enabled || s.quick_ai_busy { return }
+    if action is .Some(transform) {
+        s.quick_ai_prompt = "${core.ai_quick_action_title(transform)} · Clipboard"
+        s.pending_actions.push(OsAction.RunAiQuickAction { action: transform })
+    } else {
+        if prompt.trim().is_empty() { return }
+        s.quick_ai_prompt = prompt.clone()
+        s.pending_actions.push(OsAction.AskQuickAi { prompt: prompt.clone() })
+    }
+    s.quick_action = action
+    s.quick_ai_response = ""
+    s.quick_ai_failed = false
+    s.quick_ai_busy = true
+    s.needs_focus_search = true
+}
+
+priv fn queue_chat(mut s: BloodcastApp, conv_id: u64) {
+    if !s.settings.ai_config.enabled || s.chat_running.is_some() { return }
+    s.chat_running = .Some(conv_id)
+    s.chat_scroll = true
+    s.chat_error = ""
+    s.chat_failure = .None
+    s.pending_actions.push(OsAction.SendAiChat { conv_id })
+}
+
+priv fn complete_ai(mut s: BloodcastApp, kind: JobKind, move result: CmdResult) {
+    if kind == JobKind.Quick && s.quick_ai_busy {
+        s.quick_ai_busy = false
+        s.quick_ai_failed = !result.ok
+        s.quick_ai_response = result.output
+    } else if kind == JobKind.Chat && s.chat_running is .Some(conv_id) {
+        s.chat_running = .None
+        if s.ai_chats.conversation_view(conv_id).is_none() { return }
+        if result.ok {
+            s.ai_chats.append_message(conv_id, core.ChatRole.Assistant, result.output, 0u64)
+            s.pending_actions.push(OsAction.SaveAiChats)
+        } else {
+            // Keep transport errors out of the conversation sent to the provider on retry.
+            s.chat_error = result.output
+            s.chat_failure = .Some(conv_id)
+        }
+        if s.ai_chats.active_id == .Some(conv_id) { s.chat_scroll = true }
+    }
+}
+
+priv fn cancel_job(mut s: BloodcastApp, kind: JobKind) {
+    match kind {
+        JobKind.ListShortcuts => { s.discovering_shortcuts = false }
+        JobKind.RunShortcut => { s.running_shortcut = false }
+        JobKind.Calendar => {
+            s.join_on_load = false
+            s.calendar_state = LoadState.Idle
+        }
+        JobKind.System => { s.system_job = .None }
+        JobKind.Dictionary => { s.dict_state = LoadState.Idle }
+        JobKind.Quick => {
+            if !s.quick_ai_busy { return }
+            complete_ai(mut s, kind, CmdResult { ok: false, output: "Generation stopped." })
+        }
+        JobKind.Chat => {
+            if s.chat_running.is_none() { return }
+            complete_ai(mut s, kind, CmdResult { ok: false, output: "Generation stopped." })
+        }
+        JobKind.Script => {
+            if !s.command_busy { return }
+            complete_script(mut s, CmdResult { ok: false, output: "Command stopped." })
+        }
+    }
+    s.pending_actions.push(OsAction.CancelJob { kind })
+}
+
+priv fn start_ai_request(s: BloodcastApp, kind: JobKind, messages: [core.ChatMessage]) -> bool needs { std.sys.Env, MacHost } {
+    let request = ai_request(s.settings.ai_config, messages)
+    let key = resolve_api_key(s)
+    MacHost.ai_start(job_slot(kind), if request.anthropic { 1u64 } else { 0u64 },
+        native_bytes(request.url).view_of(), native_bytes(key).view_of(), native_bytes(request.body).view_of()) != 0u64
+}
+
+priv fn start_quick_request(mut s: BloodcastApp, move prompt: str) needs { std.sys.Env, MacHost } {
+    if !s.quick_ai_busy || !s.settings.ai_config.enabled { return }
+    s.quick_anthropic = s.settings.ai_config.provider == core.AiProviderKind.Anthropic
+    let messages = [core.ChatMessage { role: core.ChatRole.User, content: move prompt }]
+    if !start_ai_request(s, JobKind.Quick, messages) {
+        complete_ai(mut s, JobKind.Quick, CmdResult { ok: false, output: "Could not start the request." })
+    }
+}
+
+priv fn poll_job(mut s: BloodcastApp, kind: JobKind) -> bool needs { MacHost } {
+    let slot = job_slot(kind)
+    let status = MacHost.job_status(slot)
+    if status == 0u64 { return false }
+    let size = MacHost.job_length(slot)
+    let buffer = std.bytes.Bytes.zeroed(size)
+    let n = MacHost.job_read(slot, mut buffer.slice_mut(0u64, size))
+    buffer.truncate(n)
+    let raw = buffer.to_str() ?? ""
+    if kind == JobKind.System {
+        complete_system_job(mut s, status == 1u64, raw)
+    } else if kind == JobKind.Calendar {
+        complete_calendar(mut s, status == 1u64, raw)
+    } else if kind == JobKind.Dictionary {
+        complete_dictionary(mut s, status == 1u64, move raw)
+    } else if kind == JobKind.ListShortcuts {
+        s.discovering_shortcuts = false
+        if status == 1u64 {
+            s.apple_shortcuts = shortcut_names(raw)
+            rebuild_catalog(mut s)
+            if s.palette.mode == core.PaletteMode.Launcher { refresh_after_discovery(mut s) }
+        }
+    } else if kind == JobKind.RunShortcut {
+        s.running_shortcut = false
+        // Shortcut output can contain private data. Show only completion in the HUD.
+        feedback(mut s, if status == 1u64 { "Shortcut finished" } else { "Could not run shortcut" })
+    } else if kind == JobKind.Script {
+        complete_script(mut s, CmdResult { ok: status == 1u64, output: move raw })
+    } else {
+        let anthropic = if kind == JobKind.Quick { s.quick_anthropic } else { s.chat_anthropic }
+        let result = if status == 1u64 { parse_ai_response(raw, anthropic) } else { CmdResult { ok: false, output: move raw } }
+        complete_ai(mut s, kind, move result)
+    }
+    true
+}
+
+priv fn queue_calendar(mut s: BloodcastApp, join: bool) {
+    if s.calendar_state == LoadState.Loading { return }
+    s.calendar.events.clear()
+    s.calendar_state = LoadState.Loading
+    s.join_on_load = join
+    s.palette.selection = 0u64
+    s.palette.status_message = ""
+    s.pending_actions.push(OsAction.RefreshCalendar)
+}
+
+priv fn complete_calendar(mut s: BloodcastApp, ok: bool, raw: str) {
+    if s.calendar_state != LoadState.Loading { return }
+    let join = s.join_on_load && s.palette_visible && s.palette.mode == core.PaletteMode.Schedule
+        && s.open_menu == OpenMenu.None && s.palette.query.is_empty()
+    s.join_on_load = false
+    s.calendar_state = LoadState.Failed
+    if !ok {
+        if raw == "calendar_denied" { s.calendar_state = LoadState.Denied }
+        if raw == "calendar_unavailable" { s.calendar_state = LoadState.Unavailable }
+        return
+    }
+    let events = try { std.json.decode<Vec<core.CalendarEvent>>(raw)? } catch { std.json.Bad { .. } => return }
+    for event in move events {
+        event.prepare()
+        s.calendar.events.push(move event)
+    }
+    s.calendar_state = LoadState.Ready
+    s.needs_scroll_sync = true
+    if join {
+        if s.calendar.next_meeting() is .Some(event) {
+            s.pending_actions.push(OsAction.OpenTarget { target: event.meeting_url.clone() })
+            dismiss_palette(mut s)
+        } else {
+            s.palette.status_message = "No upcoming video meetings"
+        }
+    }
+}
+
+priv fn clear_definition(mut s: BloodcastApp) {
+    if s.dict_state == LoadState.Loading { cancel_job(mut s, JobKind.Dictionary) }
+    s.dict_state = LoadState.Idle
+    s.dict_word = ""
+    s.dict_result = ""
+}
+
+priv fn lookup_word(mut s: BloodcastApp) {
+    let word = s.palette.query.trim()
+    if word.is_empty() || s.dict_state == LoadState.Loading { return }
+    if s.dict_state == LoadState.Ready {
+        s.pending_actions.push(OsAction.CopyToPasteboard { text: s.dict_result.clone() })
+        s.palette.status_message = "Copied definition"
+    } else if s.dict_state == LoadState.Unavailable {
+        s.pending_actions.push(OsAction.OpenTarget { target: "dict://${core.percent_encode(word)}" })
+        dismiss_palette(mut s)
+    } else {
+        s.dict_state = LoadState.Loading
+        s.dict_word = word.clone()
+        s.pending_actions.push(OsAction.LookupDictionary { word: move word })
+    }
+}
+
+priv fn complete_dictionary(mut s: BloodcastApp, ok: bool, move raw: str) {
+    if s.dict_state != LoadState.Loading { return }
+    if ok && !raw.is_empty() {
+        s.dict_result = move raw
+        s.dict_state = LoadState.Ready
+    } else {
+        s.dict_state = if raw == "dictionary_missing" { LoadState.Unavailable } else { LoadState.Failed }
+    }
+}

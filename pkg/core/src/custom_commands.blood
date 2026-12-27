@@ -135,11 +135,19 @@ pub fn CustomCommandStore.find_by_id(store: CustomCommandStore, id: u64) -> Opti
 }
 
 pub fn CustomCommandStore.search(store: CustomCommandStore, query: str) -> Vec<CustomCommand> {
-    let q = query.trim()
     let out: Vec<CustomCommand> = []
-    for c in store.commands {
-        if q.is_empty() || fuzzy_match(q, c.name).is_some() || fuzzy_match(q, c.script).is_some() {
-            out.push(clone_custom_cmd(c))
+    for i in move store.search_indices(query, Map.new()) { out.push(store.commands[i].clone()) }
+    out
+}
+
+pub fn CustomCommandStore.search_indices(store: CustomCommandStore, query: str, aliases: Map<str, str>) -> Vec<u64> {
+    let q = std.text.trim_view(query)
+    let out: Vec<u64> = []
+    for i in 0u64..store.commands.len() {
+        let item = store.commands[i]
+        if q.is_empty() || match_trimmed(q, item.name).is_some() || alias_matches(q, aliases, "custom-command", item.id, "")
+            || match_trimmed(q, item.script).is_some() {
+            out.push(i)
         }
     }
     out

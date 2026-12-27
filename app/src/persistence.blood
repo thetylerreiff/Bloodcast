@@ -1,0 +1,153 @@
+namespace app;
+
+/// All store writes use the same paths for normal saves and backup restoration.
+priv fn save_store(s: BloodcastApp, action: OsAction) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match action {
+        OsAction.SaveSettings => core.save_settings(s.settings, std.path.join(s.config_dir, "settings.json"))?
+        OsAction.SaveUsage => core.save_usage(s.usage, std.path.join(s.config_dir, "usage.json"))?
+        OsAction.SaveClipboard => core.save_clipboard(s.clipboard, std.path.join(s.config_dir, "clipboard.json"))?
+        OsAction.SaveSnippets => core.save_snippets(s.snippets, std.path.join(s.config_dir, "snippets.json"))?
+        OsAction.SaveQuicklinks => core.save_quicklinks(s.quicklinks, std.path.join(s.config_dir, "quicklinks.json"))?
+        OsAction.SaveNotes => core.save_notes(s.notes, std.path.join(s.config_dir, "notes.json"))?
+        OsAction.SaveCustomCommands => core.save_custom_commands(s.custom_commands, std.path.join(s.config_dir, "custom_commands.json"))?
+        OsAction.SaveLayouts => core.save_layouts(s.layouts, std.path.join(s.config_dir, "layouts.json"))?
+        OsAction.SaveRooms => core.save_rooms(s.rooms, std.path.join(s.config_dir, "rooms.json"))?
+        OsAction.SaveEmoji => core.save_emoji_store(s.emoji, std.path.join(s.config_dir, "emoji.json"))?
+        OsAction.SaveCalcHistory => core.save_calc_history(s.calc_history, std.path.join(s.config_dir, "calc_history.json"))?
+        OsAction.SaveAiChats => core.save_ai_chats(s.ai_chats, std.path.join(s.config_dir, "ai_chats.json"))?
+        _ => ()
+    }
+}
+
+priv fn save_or_report(mut s: BloodcastApp, action: OsAction) -> bool needs { std.sys.Fs } {
+    let ok = try { save_store(s, action)?; true } catch { std.sys.IoError { .. } => false }
+    if ok {
+        if action == OsAction.SaveNotes { s.note_save_status = "Saved" }
+        return true
+    }
+    let label = match action {
+        OsAction.SaveSettings => "settings"
+        OsAction.SaveUsage => "ranking history"
+        OsAction.SaveClipboard => "clipboard history"
+        OsAction.SaveSnippets => "snippets"
+        OsAction.SaveQuicklinks => "quicklinks"
+        OsAction.SaveNotes => "notes"
+        OsAction.SaveCustomCommands => "commands"
+        OsAction.SaveLayouts => "window layouts"
+        OsAction.SaveRooms => "rooms"
+        OsAction.SaveEmoji => "emoji preferences"
+        OsAction.SaveCalcHistory => "calculator history"
+        OsAction.SaveAiChats => "chat history"
+        _ => "data"
+    }
+    let message = "Could not save ${label}. Check free space and folder permissions."
+    if action == OsAction.SaveNotes { s.note_save_status = "Not saved" }
+    s.settings_feedback = message.clone()
+    s.palette.status_message = message
+    false
+}
+
+priv fn portable_snapshot(s: BloodcastApp) -> core.BackupBundle {
+    core.BackupBundle {
+        schema_version: 1u64
+        app_name: "Bloodcast"
+        settings: s.settings.clone()
+        snippets: s.snippets.clone()
+        quicklinks: s.quicklinks.clone()
+        notes: s.notes.clone()
+        custom_commands: s.custom_commands.clone()
+        layouts: s.layouts.clone()
+        rooms: s.rooms.clone()
+        emoji: s.emoji.clone()
+        calc_history: s.calc_history.clone()
+    }
+}
+
+priv fn install_snapshot(mut s: BloodcastApp, move b: core.BackupBundle) {
+    s.settings = b.settings
+    s.snippets = b.snippets
+    s.quicklinks = b.quicklinks
+    s.notes = b.notes
+    s.custom_commands = b.custom_commands
+    s.layouts = b.layouts
+    s.rooms = b.rooms
+    s.emoji = b.emoji
+    s.calc_history = b.calc_history
+}
+
+priv fn persist_snapshot(s: BloodcastApp) needs { std.sys.Fs } fails { std.sys.IoError } {
+    save_store(s, OsAction.SaveSettings)?
+    save_store(s, OsAction.SaveSnippets)?
+    save_store(s, OsAction.SaveQuicklinks)?
+    save_store(s, OsAction.SaveNotes)?
+    save_store(s, OsAction.SaveCustomCommands)?
+    save_store(s, OsAction.SaveLayouts)?
+    save_store(s, OsAction.SaveRooms)?
+    save_store(s, OsAction.SaveEmoji)?
+    save_store(s, OsAction.SaveCalcHistory)?
+}
+
+priv fn export_backup(s: BloodcastApp) -> str needs { std.sys.Fs } {
+    let path = std.path.join(s.config_dir, "backup.json")
+    try {
+        core.save_backup(portable_snapshot(s), path)?
+        "Backup saved to ${path}"
+    } catch {
+        std.sys.IoError { .. } => "Could not write ${path}. Check free space and folder permissions."
+    }
+}
+
+priv fn restore_backup(mut s: BloodcastApp) -> str needs { std.sys.Fs } {
+    let path = std.path.join(s.config_dir, "backup.json")
+    let restored = try {
+        core.load_backup(path)?
+    } catch {
+        std.sys.IoError { .. } => return "Could not read ${path}"
+        std.Malformed { .. } => return "Invalid backup file. No changes made."
+        std.json.Bad { .. } => return "Invalid backup file. No changes made."
+    }
+    if restored.schema_version != 1u64 || restored.app_name != "Bloodcast" {
+        return "Unsupported backup. No changes made."
+    }
+    let previous = portable_snapshot(s)
+    let recovery = std.path.join(s.config_dir, "before-restore.json")
+    try {
+        core.save_backup(previous, recovery)?
+    } catch {
+        std.sys.IoError { .. } => return "Could not create a recovery copy. No changes made."
+    }
+    install_snapshot(mut s, move restored)
+    try {
+        persist_snapshot(s)?
+    } catch {
+        std.sys.IoError { .. } => {
+            install_snapshot(mut s, move previous)
+            let rolled_back = try { persist_snapshot(s)?; true } catch { std.sys.IoError { .. } => false }
+            if rolled_back { return "Restore failed. Your previous data was restored." }
+            return "Restore failed. Your previous data is in ${recovery}."
+        }
+    }
+    cancel_job(mut s, JobKind.Quick)
+    cancel_job(mut s, JobKind.Chat)
+    if !s.settings.ai_config.enabled { s.show_ai_window = false }
+    reset_index(mut s)
+    s.active_note_id = if s.notes.notes.is_empty() { .None } else { .Some(s.notes.notes[0u64].id) }
+    s.notes_dialog = .None
+    s.note_save_status = "Saved"
+    s.clipboard.max_items = s.settings.clipboard_history_limit
+    s.clipboard.trim_to_limit()
+    leave_lookup(mut s, s.palette.mode)
+    s.preview_path = ""
+    s.palette.return_to_launcher()
+    s.open_menu = OpenMenu.None
+    s.prompt = .None
+    s.confirm_dialog = .None
+    s.needs_focus_search = true
+    s.needs_scroll_sync = true
+    rebuild_catalog(mut s)
+    refresh_launcher_cache(mut s)
+    s.pending_actions.push(OsAction.LoadAiApiKeyFromKeychain)
+    s.pending_actions.push(OsAction.SyncHyperKey)
+    s.pending_actions.push(OsAction.ResetPasteboard)
+    "Backup restored. Previous data saved to ${recovery}"
+}

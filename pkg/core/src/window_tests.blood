@@ -1,0 +1,119 @@
+namespace core;
+
+priv fn frame(x: i64, y: i64, w: i64, h: i64) -> WindowRect {
+    WindowRect { x: x, y: y, w: w, h: h }
+}
+
+test "window planning prefers largest overlap then nearest edges and primary ties" {
+    let primary = frame(0, 25, 1200, 800)
+    let left = frame(-900, -100, 900, 1300)
+    let screens = [primary, left]
+    assert plan_window_frame(.Maximize, screens, frame(-500, 50, 700, 500), .None, 8) == .Some(frame(-892, -92, 884, 1284))
+    assert plan_window_frame(.Maximize, screens, frame(-150, 25, 300, 300), .None, 0) == .Some(primary)
+    assert plan_window_frame(.Maximize, screens, frame(-1200, 1100, 200, 200), .None, 0) == .Some(left)
+    assert plan_window_frame(.Maximize, screens, frame(500, -200, 250, 50), .None, 0) == .Some(primary)
+}
+
+test "window display moves wrap in spatial order and scale once without adding gaps" {
+    let primary = frame(0, 25, 1200, 800)
+    let above = frame(0, -500, 600, 400)
+    let left = frame(-2400, -100, 2400, 1200)
+    let screens = [primary, left, above]
+    let start = frame(120, 225, 600, 400)
+    let on_left = frame(-2160, 200, 1200, 600)
+    let on_top = frame(60, -400, 300, 200)
+    assert plan_window_frame(.NextDisplay, screens, start, .None, 12) == .Some(on_left)
+    assert plan_window_frame(.NextDisplay, screens, on_left, .None, 12) == .Some(on_top)
+    assert plan_window_frame(.NextDisplay, screens, on_top, .None, 12) == .Some(start)
+    assert plan_window_frame(.PreviousDisplay, screens, start, .None, 12) == .Some(on_top)
+    assert plan_window_frame(.PreviousDisplay, screens, on_left, .None, 12) == .Some(start)
+    assert plan_window_frame(.PreviousDisplay, screens, primary, .None, 12) == .Some(above)
+    assert plan_window_frame(.PreviousDisplay, screens, frame(1199, 824, 1, 1), .None, 8) == .Some(frame(599, -101, 1, 1))
+}
+
+test "window restore preserves reachable spans and recovers unplugged or obstructed frames" {
+    let primary = frame(0, 25, 1200, 800)
+    let left = frame(-900, -100, 900, 1300)
+    let screens = [primary, left]
+    let spanning = frame(-250, 25, 500, 500)
+    assert plan_window_frame(.Restore, screens, primary, .Some(left), 8) == .Some(left)
+    assert plan_window_frame(.Restore, screens, primary, .Some(spanning), 8) == .Some(spanning)
+    assert plan_window_frame(.Restore, [primary], primary, .Some(left), 8) == .Some(frame(0, 25, 900, 800))
+    let obstructed = frame(-250, 0, 500, 500)
+    assert plan_window_frame(.Restore, screens, primary, .Some(obstructed), 8) == .Some(frame(-500, 0, 500, 500))
+}
+
+test "window planner refuses unsupported actions and invalid or impossible frames" {
+    let screen = frame(0, 0, 1000, 700)
+    let invalid = frame(0, 0, 0, 700)
+    let commands: Vec<WindowCommandID> = [.NextDisplay, .PreviousDisplay, .Restore, .NextSpace, .PreviousSpace, .ToggleFullscreen]
+    for cmd in commands {
+        assert plan_window_frame(cmd, [screen], screen, .None, 0).is_none()
+        assert compute_window_frame(cmd, screen, screen, 8) == screen
+    }
+    assert plan_window_frame(.Maximize, [], screen, .None, 0).is_none()
+    assert plan_window_frame(.Maximize, [screen, invalid], screen, .None, 0).is_none()
+    assert plan_window_frame(.Maximize, [screen], invalid, .None, 0).is_none()
+    assert plan_window_frame(.Restore, [screen], screen, .Some(invalid), 8).is_none()
+    assert plan_window_frame(.Maximize, [frame(std.i64.MAX, 0, 2, 2)], screen, .None, 0).is_none()
+    assert plan_window_frame(.Maximize, [frame(0, 0, std.i64.MIN, 2)], screen, .None, 0).is_none()
+    assert plan_window_frame(.FirstThird, [frame(0, 0, 2, 10)], screen, .None, 0).is_none()
+}
+
+test "window property moving between matching displays is reversible with any gap" (seed: u64) {
+    let n = (seed % 10000).to_i64()
+    let primary = frame(0, 27, 1729, 997)
+    let left = frame(-1729, -280, 1729, 997)
+    let screens = [primary, left]
+    let start = frame(n * 313 % 900, 27 + n * 113 % 500, 1 + n * 67 % 829, 1 + n * 199 % 497)
+    let .Some(moved) = plan_window_frame(.PreviousDisplay, screens, start, .None, n) else { assert false; return }
+    assert moved == frame(start.x + left.x, start.y + left.y - primary.y, start.w, start.h)
+    assert plan_window_frame(.NextDisplay, screens, moved, .None, n) == .Some(start)
+}
+
+test "window tiling fits oversized frames and never grows a small window on shrink" {
+    let screen = frame(-200, 50, 201, 171)
+    let tiny = frame(-180, 70, 100, 80)
+    let large = frame(-500, -500, 2000, 1700)
+    assert compute_window_frame(.MakeSmaller, screen, tiny, 8) == tiny
+    assert compute_window_frame(.Center, screen, large, 8) == frame(-192, 58, 185, 155)
+    assert compute_window_frame(.MoveToRightEdge, screen, large, 0) == screen
+    assert compute_window_frame(.MaximizeHeight, screen, frame(600, 0, 100, 100), 0) == frame(-99, 50, 100, 171)
+    assert compute_window_frame(.Maximize, screen, large, std.i64.MIN) == screen
+    assert compute_window_frame(.LeftHalf, frame(0, 0, 11, 11), tiny, std.i64.MAX) == frame(3, 3, 1, 5)
+}
+
+test "window property all layout commands stay inside the visible screen" (seed: u64) {
+    let n = (seed % 100000).to_i64()
+    let screen = frame(-2300 + n % 4800, 25 - n % 720, 3 + n * 743 % 3840, 2 + n * 571 % 2160)
+    let cur = frame(-4100 + n * 487 % 8192, n * 61 % 2400, 1 + n * 887 % 4500, 1 + n * 683 % 2600)
+    let gaps = [std.i64.MIN, 0, n % 32, std.i64.MAX]
+    let commands = window_command_catalog()
+    for command in commands {
+        if command.id is .NextDisplay | .PreviousDisplay | .Restore | .ToggleFullscreen | .NextSpace | .PreviousSpace {
+            continue
+        }
+        for gap in gaps {
+            let .Some(r) = plan_window_frame(command.id, [screen], cur, .None, gap) else { assert false; return }
+            assert r.w > 0 && r.h > 0
+            assert r.x >= screen.x && r.y >= screen.y
+            assert r.x + r.w <= screen.x + screen.w && r.y + r.h <= screen.y + screen.h
+            assert compute_window_frame(command.id, screen, cur, gap) == r
+        }
+    }
+}
+
+test "window property complementary thirds align exactly including leftover points" (seed: u64) {
+    let n = (seed % 10000).to_i64()
+    let screen = frame(-1280, 23, 500 + n, 801)
+    let gap = n % 33
+    let first = compute_window_frame(.FirstThird, screen, screen, gap)
+    let middle = compute_window_frame(.CenterThird, screen, screen, gap)
+    let last = compute_window_frame(.LastThird, screen, screen, gap)
+    let pair = compute_window_frame(.LastTwoThirds, screen, screen, gap)
+    assert first.x == screen.x + gap
+    assert first.x + first.w + gap == middle.x
+    assert middle.x + middle.w + gap == last.x
+    assert last.x + last.w + gap == screen.x + screen.w
+    assert pair.x == middle.x && pair.w == middle.w + gap + last.w
+}

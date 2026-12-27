@@ -42,6 +42,7 @@ jobs:
           blood check
           blood lint app/src pkg/calc/src pkg/fileindex/src pkg/processio/src pkg/core/src
           blood test
+          scripts/test-native.sh
 
       - name: Bundle Bloodcast.app & Bloodcast.dmg (ad-hoc)
         run: |

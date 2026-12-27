@@ -3,7 +3,44 @@ namespace app;
 /// Native macOS CGEventTap Hyper Key remapper service (linked from `app/native/hyper_mac.m`).
 extern service HyperHost {
     fn is_trusted() -> u64 = "bloodcast_hyper_is_trusted"
+    fn input_trusted() -> u64 = "bloodcast_hyper_input_trusted"
     fn prompt_trust() -> u64 = "bloodcast_hyper_prompt_trust"
     fn is_active() -> u64 = "bloodcast_hyper_is_active"
     fn set_key(key_code: u64) -> u64 = "bloodcast_hyper_set_key"
+}
+
+priv fn needs_input_monitoring(s: BloodcastApp) -> bool {
+    s.settings.hyper_key == core.HyperKeySource.CapsLock && !s.hyper_input_trusted
+}
+
+priv fn hyper_status(s: BloodcastApp) -> str {
+    if s.settings.hyper_key == core.HyperKeySource.Disabled { return "Off" }
+    if s.hyper_key_active { return "Active (${core.hyper_key_label(s.settings.hyper_key)})" }
+    if !s.hyper_key_trusted { return "Needs Accessibility" }
+    if needs_input_monitoring(s) { return "Needs Input Monitoring" }
+    "Unavailable"
+}
+
+/// Check permission changes without creating a new tap on every failed startup.
+priv fn poll_hyper(mut s: BloodcastApp) -> bool needs { HyperHost, MacHost } {
+    if s.settings.hyper_key == core.HyperKeySource.Disabled { return false }
+    let trusted = HyperHost.is_trusted() != 0u64
+    let input = s.settings.hyper_key == core.HyperKeySource.CapsLock && HyperHost.input_trusted() != 0u64
+    if trusted != s.hyper_key_trusted || input != s.hyper_input_trusted {
+        sync_hyper_key_runtime(mut s)
+        return true
+    }
+    let active = HyperHost.is_active() != 0u64
+    if s.hyper_key_active == active { return false }
+    s.hyper_key_active = active
+    sync_menu_bar_hyper_label(s)
+    true
+}
+
+priv fn sync_hyper_key_runtime(mut s: BloodcastApp) needs { HyperHost, MacHost } {
+    let _ = HyperHost.set_key(core.hyper_key_tap_code(s.settings.hyper_key))
+    s.hyper_key_trusted = HyperHost.is_trusted() != 0u64
+    s.hyper_input_trusted = s.settings.hyper_key == core.HyperKeySource.CapsLock && HyperHost.input_trusted() != 0u64
+    s.hyper_key_active = HyperHost.is_active() != 0u64
+    sync_menu_bar_hyper_label(s)
 }

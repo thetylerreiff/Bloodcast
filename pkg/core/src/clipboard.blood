@@ -19,6 +19,7 @@ pub enum ClipFilter {
     Links
     Code
     Colors
+    Files
 }
 
 /// One stored clipboard item.
@@ -94,13 +95,6 @@ pub fn ClipboardStore.record(mut store: ClipboardStore, content: str, source_app
     if existing_idx is .Some(idx) {
         pinned = store.items[idx].pinned
         id = store.items[idx].id
-        let kept: Vec<ClipItem> = []
-        for i in 0u64..store.items.len() {
-            if i != idx {
-                kept.push(clone_clip(store.items[i]))
-            }
-        }
-        store.items = move kept
     } else {
         store.next_id += 1u64
     }
@@ -114,35 +108,33 @@ pub fn ClipboardStore.record(mut store: ClipboardStore, content: str, source_app
         created_epoch_s: now_epoch_s
     }
 
-    // Insert at front (most recent first)
-    let next_list: Vec<ClipItem> = []
-    next_list.push(move item)
-    for existing in store.items {
-        next_list.push(clone_clip(existing))
+    // Move retained strings into place. Large copies must not duplicate the full history.
+    let old = std.mem.take(mut store.items)
+    let entries: Vec<ClipItem> = Vec.with_capacity(old.len() + 1u64)
+    entries.push(move item)
+    for existing in move old {
+        if existing.id != id { entries.push(move existing) }
     }
-    store.items = move next_list
-
-    // Trim unpinned oldest items beyond `max_items`
-    while store.items.len() > store.max_items {
-        let drop_idx: Option<u64> = .None
-        let i = store.items.len()
-        while i > 0u64 {
-            i -= 1u64
-            if !store.items[i].pinned {
-                drop_idx = .Some(i)
-                break
-            }
-        }
-        let .Some(di) = drop_idx else { break }
-        let trimmed: Vec<ClipItem> = []
-        for j in 0u64..store.items.len() {
-            if j != di {
-                trimmed.push(clone_clip(store.items[j]))
-            }
-        }
-        store.items = move trimmed
-    }
+    store.items = move entries
+    store.trim_to_limit()
     id
+}
+
+/// Keep all pins, even if they alone fill the limit, then keep the newest unpinned items.
+pub fn ClipboardStore.trim_to_limit(mut store: ClipboardStore) {
+    if store.items.len() <= store.max_items { return }
+    let remaining = store.max_items
+    for item in store.items {
+        if item.pinned && remaining > 0u64 { remaining -= 1u64 }
+    }
+    let old = std.mem.take(mut store.items)
+    for item in move old {
+        if !item.pinned {
+            if remaining == 0u64 { continue }
+            remaining -= 1u64
+        }
+        store.items.push(move item)
+    }
 }
 
 pub fn ClipboardStore.toggle_pin(mut store: ClipboardStore, id: u64) -> bool {
@@ -159,11 +151,12 @@ pub fn ClipboardStore.toggle_pin(mut store: ClipboardStore, id: u64) -> bool {
 pub fn ClipboardStore.delete(mut store: ClipboardStore, id: u64) -> bool {
     let kept: Vec<ClipItem> = []
     let removed = false
-    for item in store.items {
+    let previous = std.mem.take(mut store.items)
+    for item in move previous {
         if item.id == id {
             removed = true
         } else {
-            kept.push(clone_clip(item))
+            kept.push(move item)
         }
     }
     store.items = move kept
@@ -173,9 +166,10 @@ pub fn ClipboardStore.delete(mut store: ClipboardStore, id: u64) -> bool {
 pub fn ClipboardStore.clear_unpinned(mut store: ClipboardStore) -> u64 {
     let kept: Vec<ClipItem> = []
     let removed: u64 = 0
-    for item in store.items {
+    let previous = std.mem.take(mut store.items)
+    for item in move previous {
         if item.pinned {
-            kept.push(clone_clip(item))
+            kept.push(move item)
         } else {
             removed += 1u64
         }
@@ -195,10 +189,18 @@ pub fn clip_kind_label(k: ClipKind) -> str {
 }
 
 pub fn ClipboardStore.search(store: ClipboardStore, query: str, filter: ClipFilter) -> Vec<ClipItem> {
+    let result: Vec<ClipItem> = []
+    for i in move store.search_indices(query, filter) { result.push(clone_clip(store.items[i])) }
+    result
+}
+
+/// Results reference the current store until the next mutation. The UI only needs indices.
+pub fn ClipboardStore.search_indices(store: ClipboardStore, query: str, filter: ClipFilter) -> Vec<u64> {
     let q = query.trim()
-    let pinned_hits: Vec<ClipItem> = []
-    let regular_hits: Vec<ClipItem> = []
-    for item in store.items {
+    let pinned_hits: Vec<u64> = []
+    let regular_hits: Vec<u64> = []
+    for i in 0u64..store.items.len() {
+        let item = store.items[i]
         let filter_ok = match filter {
             ClipFilter.All => true
             ClipFilter.Pinned => item.pinned
@@ -206,6 +208,7 @@ pub fn ClipboardStore.search(store: ClipboardStore, query: str, filter: ClipFilt
             ClipFilter.Links => item.kind == ClipKind.Link
             ClipFilter.Code => item.kind == ClipKind.Code
             ClipFilter.Colors => item.kind == ClipKind.Color
+            ClipFilter.Files => item.kind == ClipKind.File
         }
         if !filter_ok {
             continue
@@ -214,21 +217,31 @@ pub fn ClipboardStore.search(store: ClipboardStore, query: str, filter: ClipFilt
             continue
         }
         if item.pinned {
-            pinned_hits.push(clone_clip(item))
+            pinned_hits.push(i)
         } else {
-            regular_hits.push(clone_clip(item))
+            regular_hits.push(i)
         }
     }
     pinned_hits.append_move(move regular_hits)
     pinned_hits
 }
 
-pub fn ClipboardStore.recent_texts(store: ClipboardStore) -> Vec<str> {
-    let out: Vec<str> = []
-    for item in store.items {
-        out.push(item.content.clone())
+/// Offset zero always refers to the actual pasteboard. A newly copied value
+/// can arrive before the polling tick or while history is paused.
+pub fn ClipboardStore.snippet_history(store: ClipboardStore, offsets: [u64], move current: str) -> Vec<str> {
+    let history: Vec<str> = []
+    if offsets.is_empty() { return history }
+    let skip = if !store.items.is_empty() && store.items[0u64].content == current { 1u64 } else { 0u64 }
+    history.push(move current)
+    for offset in offsets {
+        if offset == 0u64 || offset > store.items.len() - skip { continue }
+        if history.len() <= offset {
+            history.reserve(offset + 1u64 - history.len())
+            while history.len() <= offset { history.push("") }
+        }
+        history[offset] = store.items[offset - 1u64 + skip].content.clone()
     }
-    out
+    history
 }
 
 pub fn save_clipboard(store: ClipboardStore, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {

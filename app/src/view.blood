@@ -2,38 +2,60 @@ namespace app;
 
 /// Top-level multi-window draw dispatcher for `ui.app.Runner<WinId, Msg>`.
 pub fn draw_window(win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
-    match win {
-        WinId.Palette => draw_palette(win, s, mut v)
-        WinId.Settings => draw_settings_window(s, mut v)
-        WinId.Notes => draw_notes_window(s, mut v)
-        WinId.AiChat => draw_ai_chat_window(s, mut v)
+    if win == WinId.Palette {
+        draw_palette(win, s, mut v)
+        return
+    }
+    let dark = is_dark_theme(s)
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, Msg.Quit)
+    let cmd = ui.Mods { cmd: true }
+    if win == WinId.Settings && s.settings_dialog.is_none() {
+        v.key(.Char { ch: 'w' }, cmd, Msg.CloseSettingsWin)
+        if s.settings_tab == SettingsTab.Snippets { v.key(.Char { ch: 'n' }, cmd, Msg.EditSettingsSnippet { id: .None }) }
+        if s.settings_tab == SettingsTab.Quicklinks { v.key(.Char { ch: 'n' }, cmd, Msg.EditSettingsQuicklink { id: .None }) }
+        v.key(.Char { ch: 'f' }, cmd, Msg.FocusEditorControl { id: settings_search_id() })
+        v.key(.Char { ch: 'k' }, cmd, Msg.FocusEditorControl { id: settings_search_id() })
+        let escape = if s.settings_picker != PreferencePicker.None {
+            Msg.TogglePreference { picker: s.settings_picker, owner: s.settings_picker_owner }
+        } else if s.settings_query.is_empty() { Msg.CloseSettingsWin } else { Msg.SearchSettings { text: "" } }
+        v.key(.Escape, ui.Mods {}, move escape)
+    } else if win == WinId.Notes && s.notes_dialog.is_none() {
+        v.key(.Char { ch: 'w' }, cmd, Msg.CloseNotesWin)
+        v.key(.Char { ch: 'n' }, cmd, Msg.NotesWinNew)
+        v.key(.Char { ch: 'f' }, cmd, Msg.FocusEditorControl { id: document_search_id(win) })
+    } else if win == WinId.AiChat && s.chat_dialog.is_none() {
+        v.key(.Char { ch: 'w' }, cmd, Msg.CloseAiChatWin)
+        v.key(.Char { ch: 'n' }, cmd, Msg.AiChatNew)
+        v.key(.Char { ch: 'f' }, cmd, Msg.FocusEditorControl { id: document_search_id(win) })
+        if s.chat_running.is_some() && s.chat_running == s.ai_chats.active_id { v.key(.Char { ch: '.' }, cmd, Msg.StopJob { kind: JobKind.Chat }) }
+    }
+    v.stack("window", ui.Box.fill()) { mut v =>
+        if win == WinId.Settings {
+            draw_settings_window(s, mut v)
+            if s.settings_dialog is .Some(dlg) { draw_confirm_dialog_overlay(mut v, s, dlg, dark, win) }
+        } else if win == WinId.Notes {
+            draw_notes_window(s, mut v)
+            if s.notes_dialog is .Some(dlg) { draw_confirm_dialog_overlay(mut v, s, dlg, dark, win) }
+        } else {
+            draw_ai_chat_window(s, mut v)
+            if s.chat_dialog is .Some(dlg) { draw_confirm_dialog_overlay(mut v, s, dlg, dark, win) }
+        }
     }
 }
 
-/// Shared tinted IconTile (24x24 rounded badge with native Apple SF Symbol).
-pub fn draw_icon_tile(mut v: ui.View<Msg>, key: str, sf_symbol: str, tint: core.IconTint) {
-    let tile_st = v.style(style_icon_tile(tint))
-    v.row(
-        key,
-        ui.Box {
-            w: ui.Sizing.fixed(24.0)
-            h: ui.Sizing.fixed(24.0)
-            align: .Center
-            justify: .Center
-            style: tile_st
-        },
-    ) { mut v =>
-        v.icon(
-            "sym",
-            sf_symbol,
-            ui.Size { w: 14.0, h: 14.0 },
-            ui.IconSpec {
-                kind: ui.IconKind.Symbol
-                weight: 2u8
-                pt_size: 13.0
-                tint: ui.IconTint.Color { color: ui.Color.srgb(255u8, 255u8, 255u8, 0.98) }
-            },
-        )
+/// A quiet symbol for commands. Files and applications retain their Finder artwork.
+priv fn symbol(mut v: ui.View<Msg>, key: str, name: str, size: f32, ink: ui.Color) {
+    v.icon(key, name, ui.Size { w: size, h: size }, ui.IconSpec {
+        kind: ui.IconKind.Symbol
+        weight: 2u8
+        pt_size: size
+        tint: ui.IconTint.Color { color: ink }
+    })
+}
+
+priv fn command_symbol(mut v: ui.View<Msg>, key: str, name: str, selected: bool, dark: bool) {
+    v.row(key, ui.Box { w: ui.Sizing.fixed(24.0), h: ui.Sizing.fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+        symbol(mut v, "sym", name, 17.0, if selected { col_accent(dark) } else { col_text_tertiary(dark) })
     }
 }
 
@@ -50,18 +72,37 @@ pub fn draw_file_icon(mut v: ui.View<Msg>, key: str, path: str) {
     )
 }
 
-/// Draw the native icon for any launcher `AppEntry` (real macOS app icon for `.app`, SF Symbol tile otherwise).
-pub fn draw_entry_icon(mut v: ui.View<Msg>, key: str, entry: core.AppEntry) {
-    if entry.kind == core.EntryKind.Application || entry.kind == core.EntryKind.File {
+/// Draw the native icon for any launcher `AppEntry` (real macOS app icon for `.app`, an SF Symbol otherwise).
+priv fn draw_entry_icon(mut v: ui.View<Msg>, key: str, entry: core.AppEntry, selected: bool, dark: bool) {
+    if entry.kind == core.EntryKind.Application || entry.kind == core.EntryKind.File || entry.kind == core.EntryKind.Folder {
         draw_file_icon(mut v, key, entry.target)
     } else {
-        draw_icon_tile(mut v, key, entry.badge, entry.tint)
+        command_symbol(mut v, key, entry.badge, selected, dark)
     }
 }
 
 /// Shared KeyCap chip (`↵`, `⌘K`, `⇥`, `⌘1..9`).
 pub fn draw_keycap(mut v: ui.View<Msg>, key: str, label: str, dark: bool) {
-    v.text(key, label, v.style(style_keycap(dark)))
+    let label_st = v.style(ui.Style.plain().with_color(col_text_primary(dark)).with_font(ui.Font.sized(11.5, ui.FACE_MEDIUM)))
+    v.row(key, ui.Box { w: .Hug, min_w: 19.0, h: ui.Sizing.fixed(19.0), align: .Center, justify: .Center, style: v.style(style_keycap(dark)) }) { mut v =>
+        v.text("key", label, label_st)
+    }
+}
+
+/// Fit single-line results at the actual font size. Slice only at UTF-8 boundaries.
+priv fn fit_text(mut v: ui.View<Msg>, text: str, width: f32, size: f32) -> str {
+    if width < size { return "" }
+    let font = ui.Font.sized(size, 0u8)
+    if text.len().to_f32() * size <= width || v.measure_text(text, font) <= width { return text.clone() }
+    let hi = text.len()
+    let lo = 0u64
+    while hi > lo + 1u64 {
+        let mid = (lo + hi) / 2u64
+        let head: view str = text[0u64..text.floor_char_boundary(mid)]
+        if v.measure_text("${head}…", font) <= width { lo = mid } else { hi = mid }
+    }
+    let head: view str = text[0u64..text.floor_char_boundary(lo)]
+    "${head}…"
 }
 
 /// Exact hierarchical `ui.Id` of the palette search field so `cmds.focus` targets it reliably.
@@ -80,27 +121,25 @@ pub struct ScrollTarget {
 
 /// Resolve the active screen's scrollable container and currently highlighted row `ui.Id`.
 pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
+    if s.open_menu != OpenMenu.None {
+        if editing_binding(s) { return .None }
+        let scroll = ui.key("palette_stack").child("menu_backdrop").child("menu_align").child("menu_card").child("menu_scroll")
+        let list = scroll.child("menu_items")
+        return .Some(ScrollTarget { scroll_id: scroll, list_id: list, row_id: list.child("mi").index(s.menu_selection), at_top: s.menu_selection == 0u64 })
+    }
+    if !s.preview_path.is_empty() { return .None }
     let host = ui.key("palette_stack").child("palette_body").child("screen_host")
     match s.palette.mode {
         core.PaletteMode.Launcher => {
-            let ranked_len = launcher_ranked_len(s)
-            let file_hits = launcher_file_hits(s)
-            let total = ranked_len + file_hits.len()
+            let total = s.ranked_cache.len()
             let scroll_id = host.child("launcher_scroll")
             let list_id = scroll_id.child("launcher_list")
-            if total == 0u64 {
-                return .Some(ScrollTarget { scroll_id, list_id, row_id: ui.Id.none(), at_top: true })
-            }
             let sel = s.palette.clamped_selection(total)
-            let row_id = if sel < ranked_len {
-                list_id.child("lr").index(sel)
-            } else {
-                list_id.child("lf").index(sel - ranked_len)
-            }
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("lr").index(sel) }
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         core.PaletteMode.Clipboard => {
-            let total = s.clipboard.search(s.palette.query, s.clip_filter).len()
+            let total = s.clip_results.len()
             let scroll_id = host.child("clip_root").child("clip_split").child("clip_list_sc")
             let list_id = scroll_id.child("clip_list")
             let sel = s.palette.clamped_selection(total)
@@ -108,7 +147,7 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         core.PaletteMode.CalculatorHistory => {
-            let total = s.calc_history.search(s.palette.query).len()
+            let total = s.library_rows.len()
             let scroll_id = host.child("ch_sc")
             let list_id = scroll_id.child("ch_list")
             let sel = s.palette.clamped_selection(total)
@@ -116,16 +155,16 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         core.PaletteMode.Emoji => {
-            let total = s.emoji.search(s.palette.query, s.emoji_category).len()
+            let total = s.emoji_results.len()
             let scroll_id = host.child("emoji_root").child("em_grid_sc")
             let list_id = scroll_id.child("em_rows")
             let sel = s.palette.clamped_selection(total)
-            let grid_row = sel / 10u64
+            let grid_row = sel / EMOJI_COLUMNS
             let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("er").index(grid_row) }
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: grid_row == 0u64 })
         }
         core.PaletteMode.FileSearch => {
-            let total = s.files.search(s.palette.query, s.file_filter, 50u64).len()
+            let total = s.file_results.len()
             let scroll_id = host.child("files_root").child("file_split").child("file_list_sc")
             let list_id = scroll_id.child("file_list")
             let sel = s.palette.clamped_selection(total)
@@ -133,7 +172,7 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         core.PaletteMode.Snippets => {
-            let total = s.snippets.search(s.palette.query).len()
+            let total = s.library_rows.len()
             let scroll_id = host.child("snip_split").child("snip_list_sc")
             let list_id = scroll_id.child("snip_list")
             let sel = s.palette.clamped_selection(total)
@@ -141,7 +180,7 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         core.PaletteMode.Quicklinks => {
-            let total = s.quicklinks.search(s.palette.query).len()
+            let total = s.library_rows.len()
             let scroll_id = host.child("ql_root").child("ql_split").child("ql_list_sc")
             let list_id = scroll_id.child("ql_list")
             let sel = s.palette.clamped_selection(total)
@@ -149,7 +188,7 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         core.PaletteMode.Notes => {
-            let total = s.notes.search(s.palette.query).len()
+            let total = s.library_rows.len()
             let scroll_id = host.child("notes_split").child("notes_list_sc")
             let list_id = scroll_id.child("notes_list")
             let sel = s.palette.clamped_selection(total)
@@ -165,27 +204,19 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         core.PaletteMode.CustomCommands => {
-            let total = s.custom_commands.search(s.palette.query).len()
+            let total = s.library_rows.len()
             let scroll_id = host.child("cc_split").child("cc_list_sc")
             let list_id = scroll_id.child("cc_list")
             let sel = s.palette.clamped_selection(total)
             let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ccr").index(sel) }
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
-        core.PaletteMode.WindowSwitcher => {
-            let total = filtered_windows(s).len()
-            let scroll_id = host.child("ws_sc")
-            let list_id = scroll_id.child("ws_list")
+        core.PaletteMode.WindowSwitcher | core.PaletteMode.MenuSearch => {
+            let total = matching_access(s).len()
+            let scroll_id = host.child("access_sc")
+            let list_id = scroll_id.child("access_list")
             let sel = s.palette.clamped_selection(total)
-            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ws").index(sel) }
-            .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
-        }
-        core.PaletteMode.MenuSearch => {
-            let total = filtered_menu_items(s).len()
-            let scroll_id = host.child("ms_sc")
-            let list_id = scroll_id.child("ms_list")
-            let sel = s.palette.clamped_selection(total)
-            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("ms").index(sel) }
+            let row_id = if total == 0u64 { ui.Id.none() } else { list_id.child("access").index(sel) }
             .Some(ScrollTarget { scroll_id, list_id, row_id, at_top: sel == 0u64 })
         }
         _ => .None
@@ -194,7 +225,7 @@ pub fn active_scroll_target(s: BloodcastApp) -> Option<ScrollTarget> {
 
 /// Render the native Metal GPU Command Palette (750x475).
 pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
-    let dark = is_dark_theme(s.settings.appearance)
+    let dark = is_dark_theme(s)
     let root_st = v.style(style_panel_root(dark))
     let title_st = v.style(style_title(dark))
     let sub_st = v.style(style_subtitle(dark))
@@ -202,35 +233,11 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
     let sec_st = v.style(style_section_header(dark))
     let sep_st = v.style(style_separator(dark))
 
-    // Unscoped window-wide keyboard shortcuts (top-level so no container can occlude them)
-    let no_mods = ui.Mods {}
-    let cmd_mod = ui.Mods { cmd: true }
-    v.key(ui.KeyIn.Up, no_mods, Msg.MoveUp)
-    v.key(ui.KeyIn.Down, no_mods, Msg.MoveDown)
-    v.key(ui.KeyIn.Enter, no_mods, Msg.Activate)
-    v.key(ui.KeyIn.Escape, no_mods, Msg.BackOrClear)
-    v.key(ui.KeyIn.Tab, no_mods, Msg.TabPressed)
-    v.key(ui.KeyIn.Char { ch: 'k' }, cmd_mod, Msg.ToggleActionsMenu)
-    v.key(ui.KeyIn.Char { ch: ',' }, cmd_mod, Msg.OpenSettingsWin { tab: SettingsTab.General })
-    v.key(ui.KeyIn.Char { ch: 'q' }, cmd_mod, Msg.Quit)
-    v.key(ui.KeyIn.Char { ch: '1' }, cmd_mod, Msg.RunFavoriteSlot { slot: 1u8 })
-    v.key(ui.KeyIn.Char { ch: '2' }, cmd_mod, Msg.RunFavoriteSlot { slot: 2u8 })
-    v.key(ui.KeyIn.Char { ch: '3' }, cmd_mod, Msg.RunFavoriteSlot { slot: 3u8 })
-    v.key(ui.KeyIn.Char { ch: '4' }, cmd_mod, Msg.RunFavoriteSlot { slot: 4u8 })
-    v.key(ui.KeyIn.Char { ch: '5' }, cmd_mod, Msg.RunFavoriteSlot { slot: 5u8 })
-    v.key(ui.KeyIn.Char { ch: '6' }, cmd_mod, Msg.RunFavoriteSlot { slot: 6u8 })
-    v.key(ui.KeyIn.Char { ch: '7' }, cmd_mod, Msg.RunFavoriteSlot { slot: 7u8 })
-    v.key(ui.KeyIn.Char { ch: '8' }, cmd_mod, Msg.RunFavoriteSlot { slot: 8u8 })
-    v.key(ui.KeyIn.Char { ch: '9' }, cmd_mod, Msg.RunFavoriteSlot { slot: 9u8 })
-    v.key(ui.KeyIn.Hotkey { id: 1u32 }, no_mods, Msg.TogglePaletteVisibility)
-    for hki in 0u64..s.settings.app_hotkeys.len() {
-        let hk_id = (100u64 + hki).to_u32()
-        v.key(ui.KeyIn.Hotkey { id: hk_id }, no_mods, Msg.RunAppHotkey { slot: hki })
-    }
+    bind_palette_keys(mut v, s)
 
     v.stack("palette_stack", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
-        // Main vertical palette layout: Header -> Content -> Floating Footer
-        v.col("palette_body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        // Inset the content so the header and footer rules never paint over the outline.
+        v.col("palette_body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(PALETTE_BORDER, 0.0) }) { mut v =>
             // 1. Sleek Floating Search Header (56pt height)
             v.row(
                 "header",
@@ -242,7 +249,7 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
                     pad: ui.Insets.xy(16.0, 10.0)
                 },
             ) { mut v =>
-                if s.palette.mode == core.PaletteMode.Launcher {
+                if s.palette.mode == core.PaletteMode.Launcher && s.prompt.is_none() {
                     v.icon(
                         "search_glyph",
                         "magnifyingglass",
@@ -251,12 +258,13 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
                             kind: ui.IconKind.Symbol
                             weight: 2u8
                             pt_size: 16.0
-                            tint: ui.IconTint.Color { color: col_blood_bright() }
+                            tint: ui.IconTint.Color { color: col_text_tertiary(dark) }
                         },
                     )
                 } else {
                     v.row("back_btn", ui.Box { w: ui.Sizing.fixed(28.0), h: ui.Sizing.fixed(28.0), align: .Center, justify: .Center, style: v.style(style_bar_pill(false, dark)) }) { mut v =>
-                        v.on_click(Msg.BackOrClear)
+                        v.on_click(Msg.GoBack)
+                        v.describe(0u8, "Go back")
                         v.icon(
                             "bk_ic",
                             "chevron.left",
@@ -271,10 +279,21 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
                     }
                 }
 
+                if s.prompt is .Some(p) {
+                    let arg = p.names[p.arguments.len()]
+                    let label = if arg == "query" { "Search query" } else { preview_line(arg, 48u64) }
+                    v.field("argument", label, s.prompt_value, ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(36.0), style: v.style(style_search_field(dark)) }) { move text =>
+                        Msg.ArgumentChanged { text: move text }
+                    }
+                    v.on_key(.Enter, ui.Mods {}, Msg.SubmitArgument)
+                    v.on_key(.Escape, ui.Mods {}, Msg.CancelArgument)
+                    v.text("step", "${p.arguments.len() + 1u64} of ${p.names.len()}", trail_st)
+                    return
+                }
                 if core.palette_mode_hides_search(s.palette.mode) {
                     v.text("mode_hdr", core.palette_mode_title(s.palette.mode), v.style(style_heading(dark)))
                 } else {
-                    let input_st = v.style(style_search_field(dark))
+                    let input_st = v.style(style_search_field(dark).with_color(if s.palette.query.is_empty() { col_text_tertiary(dark) } else { col_text_primary(dark) }))
                     let spec = ui.FieldSpec {
                         w: .Fill
                         h: ui.Sizing.fixed(36.0)
@@ -286,12 +305,9 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
                         s.palette.query,
                         spec,
                     ) { move text => Msg.QueryChanged { text: move text } }
-                    // Owner-level bindings directly on the focused search field so Esc/Arrows/Enter/Tab never get swallowed
-                    v.on_key(ui.KeyIn.Escape, no_mods, Msg.BackOrClear)
-                    v.on_key(ui.KeyIn.Up, no_mods, Msg.MoveUp)
-                    v.on_key(ui.KeyIn.Down, no_mods, Msg.MoveDown)
-                    v.on_key(ui.KeyIn.Enter, no_mods, Msg.Activate)
-                    v.on_key(ui.KeyIn.Tab, no_mods, Msg.TabPressed)
+                    if s.open_menu == OpenMenu.None && s.confirm_dialog.is_none() && s.prompt.is_none() {
+                        bind_search_keys(mut v, s)
+                    }
                 }
 
                 // Contextual right-hand header accessory
@@ -307,25 +323,32 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
                     v.button_styled("hdr_new_ql", "+ New", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.NewQuicklink })
                 } else if s.palette.mode == core.PaletteMode.Notes {
                     v.row("hdr_notes_acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
-                        v.button_styled("hdr_note_win", "Window", v.style(style_bar_pill(false, dark)), Msg.OpenNotesWin)
                         v.button_styled("hdr_new_nt", "+ New", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.NewNote })
                     }
                 } else if s.palette.mode == core.PaletteMode.CustomCommands {
                     v.button_styled("hdr_new_cc", "+ New", v.style(style_bar_pill(false, dark)), Msg.RunMenuAction { kind: MenuActionKind.NewCustomCommand })
-                } else if s.palette.mode == core.PaletteMode.WindowSwitcher {
-                    v.button_styled("hdr_ref_win", "Refresh", v.style(style_bar_pill(false, dark)), Msg.RefreshWindows)
-                } else if s.palette.mode == core.PaletteMode.MenuSearch {
-                    v.button_styled("hdr_ref_mnu", "Refresh", v.style(style_bar_pill(false, dark)), Msg.RefreshMenus)
-                } else if s.palette.mode == core.PaletteMode.Schedule {
-                    v.button_styled("hdr_ref_cal", "Refresh", v.style(style_bar_pill(false, dark)), Msg.RefreshCalendar)
+                } else if access_mode(s.palette.mode) != 0u64 || s.palette.mode == core.PaletteMode.Schedule {
+                    if s.calendar_state != LoadState.Loading && s.access_state != LoadState.Loading {
+                        v.button_styled("hdr_refresh", "Refresh", v.style(style_bar_pill(false, dark)), Msg.RefreshResults)
+                    }
                 }
             }
+
+            if palette_collapsed(s) { return }
 
             // Subtle hairline divider under header
             v.row("hdr_sep", ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0), style: sep_st }) { mut _v => }
 
             // 2. Active Screen Body
             v.col("screen_host", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+                if s.prompt is .Some(p) {
+                    draw_argument_summary(mut v, p, dark)
+                    return
+                }
+                if !s.preview_path.is_empty() {
+                    draw_preview(mut v, s, dark, title_st, sub_st)
+                    return
+                }
                 match s.palette.mode {
                     core.PaletteMode.Launcher => draw_launcher_body(mut v, s, dark, title_st, sub_st, trail_st, sec_st)
                     core.PaletteMode.Clipboard => draw_clipboard_screen(mut v, s, dark, title_st, sub_st, trail_st)
@@ -343,59 +366,72 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
                     core.PaletteMode.CustomCommands => draw_custom_commands_screen(mut v, s, dark, title_st, sub_st, trail_st)
                     core.PaletteMode.CustomCommandEditor => draw_custom_cmd_editor(mut v, s, dark, title_st, sub_st)
                     core.PaletteMode.QuickAI => draw_quick_ai_screen(mut v, s, dark, title_st, sub_st)
-                    core.PaletteMode.WindowSwitcher => draw_window_switcher_screen(mut v, s, dark, title_st, sub_st, trail_st)
-                    core.PaletteMode.MenuSearch => draw_menu_search_screen(mut v, s, dark, title_st, sub_st, trail_st)
+                    core.PaletteMode.WindowSwitcher | core.PaletteMode.MenuSearch => draw_access_screen(mut v, s, dark, title_st, sub_st, trail_st)
                     core.PaletteMode.Uninstall => draw_uninstall_screen(mut v, s, dark, title_st, sub_st)
                     core.PaletteMode.CommandOutput => draw_command_output_screen(mut v, s, dark, title_st, sub_st)
                     core.PaletteMode.Settings => draw_inline_settings_redirect(mut v, s, dark, title_st, sub_st)
-                    core.PaletteMode.About => draw_about_screen(mut v, dark, title_st, sub_st)
+                    core.PaletteMode.About => draw_about_screen(mut v, s, WinId.Palette, dark, title_st, sub_st)
                 }
             }
 
-            // 3. Floating Bottom Bar (Menu Circle on left + Action Capsule on right)
+            v.row("footer_sep", ui.Box { w: .Fill, h: ui.Sizing.fixed(1.0), style: sep_st }) { mut _v => }
             v.row(
                 "bottom_bar",
                 ui.Box {
                     w: .Fill
-                    h: ui.Sizing.fixed(48.0)
+                    h: ui.Sizing.fixed(42.0)
                     justify: .SpaceBetween
                     align: .Center
                     pad: ui.Insets.xy(12.0, 6.0)
                 },
             ) { mut v =>
-                // Left: App Menu circle + transient toast pill
-                v.row("bot_left", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.row("app_menu_btn", ui.Box { w: ui.Sizing.fixed(34.0), h: ui.Sizing.fixed(34.0), align: .Center, justify: .Center, style: v.style(style_menu_circle(dark)) }) { mut v =>
+                v.row("bot_left", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let active = s.open_menu == OpenMenu.AppMenu
+                    v.row("app_menu_btn", ui.Box { w: .Hug, h: ui.Sizing.fixed(29.0), gap: 6.0, align: .Center, style: v.style(style_bar_button(dark)), pad: ui.Insets.xy(5.0, 3.0) }) { mut v =>
                         v.on_click(Msg.ToggleAppMenu)
-                        v.icon(
-                            "am_ic",
-                            "line.3.horizontal",
-                            ui.Size { w: 14.0, h: 14.0 },
-                            ui.IconSpec {
+                        v.describe(if active { ui.EXPANDED } else { 0u8 }, "Bloodcast menu")
+                        v.icon("am_ic", "drop.fill", ui.Size { w: 15.0, h: 17.0 }, ui.IconSpec {
+                            kind: ui.IconKind.Symbol
+                            weight: 2u8
+                            pt_size: 15.0
+                            tint: ui.IconTint.Color { color: if dark { col_blood_bright() } else { col_blood_crimson() } }
+                        })
+                        if s.palette.status_message.is_empty() {
+                            v.text("place", core.palette_mode_title(s.palette.mode), sub_st)
+                            v.icon("more", "chevron.up.chevron.down", ui.Size { w: 10.0, h: 12.0 }, ui.IconSpec {
                                 kind: ui.IconKind.Symbol
-                                weight: 2u8
-                                pt_size: 13.0
-                                tint: ui.IconTint.Color { color: col_text_primary(dark) }
-                            },
-                        )
+                                pt_size: 10.0
+                                tint: ui.IconTint.Color { color: col_text_tertiary(dark) }
+                            })
+                        }
                     }
                     if !s.palette.status_message.is_empty() {
-                        v.text("status_toast", s.palette.status_message, v.style(style_toast_pill(dark)))
+                        let available = PALETTE_WIDTH - 395.0
+                        let status = fit_text(mut v, preview_line(s.palette.status_message, 256u64), available, 12.5)
+                        v.text("status_toast", status, v.style(style_toast_pill(dark)))
+                        v.describe(0u8, s.palette.status_message)
                     }
                 }
 
-                // Right: Floating Glass Action Capsule (`Primary Action [Enter] | Actions [Cmd K]`)
-                v.row("action_capsule", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: v.style(style_footer_capsule(dark)) }) { mut v =>
-                    v.row("primary_act_btn", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: v.style(style_bar_button(dark)) }) { mut v =>
-                        v.on_click(Msg.Activate)
-                        v.text("pa_lbl", primary_action_label(s), title_st)
-                        draw_keycap(mut v, "pa_ret", "Ret", dark)
+                v.row("footer_actions", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                    if primary_available(s) {
+                        v.row("primary_act_btn", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: v.style(style_bar_button(dark)) }) { mut v =>
+                            v.on_click(Msg.Activate)
+                            let label = primary_action_label(s)
+                            v.describe(0u8, label)
+                            v.text("pa_lbl", fit_text(mut v, label, 190.0, 14.0), title_st)
+                            draw_keycap(mut v, "pa_ret", if editor_mode(s.palette.mode) { "⌘↵" } else { "↵" }, dark)
+                        }
+                        v.row("cap_div", ui.Box { w: ui.Sizing.fixed(1.0), h: ui.Sizing.fixed(16.0), style: sep_st }) { mut _v => }
                     }
-                    v.row("cap_div", ui.Box { w: ui.Sizing.fixed(1.0), h: ui.Sizing.fixed(16.0), style: sep_st }) { mut _v => }
                     v.row("actions_btn", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center, style: v.style(style_bar_button(dark)) }) { mut v =>
                         v.on_click(Msg.ToggleActionsMenu)
+                        v.describe(if s.open_menu == OpenMenu.Actions { ui.EXPANDED } else { 0u8 }, "Actions")
                         v.text("act_lbl", "Actions", sub_st)
-                        draw_keycap(mut v, "act_k", "Cmd+K", dark)
+                        v.row("shortcut", ui.Box { w: .Hug, h: .Hug, gap: 3.0, align: .Center }) { mut v =>
+                            draw_keycap(mut v, "act_cmd", "⌘", dark)
+                            draw_keycap(mut v, "act_k", "K", dark)
+                        }
                     }
                 }
             }
@@ -408,7 +444,7 @@ pub fn draw_palette(_win: WinId, s: BloodcastApp, mut v: ui.View<Msg>) {
 
         // Overlay 2: Native-style Confirmation Dialog (Restart, Empty Trash, Delete, Uninstall)
         if s.confirm_dialog is .Some(dlg) {
-            draw_confirm_dialog_overlay(mut v, dlg, dark, title_st, sub_st)
+            draw_confirm_dialog_overlay(mut v, s, dlg, dark, WinId.Palette)
         }
     }
 }
@@ -423,23 +459,25 @@ priv fn draw_launcher_body(
     sec_st: ui.StyleId,
 ) {
     v.scroll("launcher_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("launcher_list", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        v.col("launcher_list", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+            let rows = launcher_rows(s)
+            let sel = s.palette.clamped_selection(rows.len())
             // Inline Calculator Card
             if active_calc(s) is .Some(res) {
                 let is_err = calc.result_is_error(res)
-                let card_st = v.style(style_calc_card(is_err, dark))
-                let val_st = v.style(style_calc_value(is_err))
+                let card_st = v.style(style_calc_card(is_err, !is_err && sel == 0u64, dark))
+                let val_st = v.style(style_calc_value(is_err, dark))
                 let disp = calc.result_display(res)
-                v.row("calc_card", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, style: card_st }) { mut v =>
-                    v.on_click(Msg.CopyCalc)
+                v.row_at("lr", if is_err { rows.len() } else { 0u64 }, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, style: card_st }) { mut v =>
+                    if !is_err { v.on_click(Msg.ActivateRow { index: 0u64 }) }
                     v.col("calc_l", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
-                        v.text("ce", res.expression, title_st)
-                        v.text("cb", "${res.source_badge} -> ${res.target_badge}", trail_st)
+                        v.text("ce", preview_line(res.expression, 38u64), title_st)
+                        v.text("cb", "${res.source_badge} → ${res.target_badge}", trail_st)
                     }
                     v.col("calc_r", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .End }) { mut v =>
                         v.text("cv", disp, val_st)
                         if !is_err {
-                            v.text("ch", "Click or Enter to copy", trail_st)
+                            v.text("ch", if sel == 0u64 { "↵ Copy Answer" } else { "Copy Answer" }, trail_st)
                         }
                     }
                 }
@@ -447,9 +485,10 @@ priv fn draw_launcher_body(
 
             // Inline Color Swatch Card (`#60A5FA` or `rgb(96, 165, 250)`)
             if active_color(s) is .Some(cp) {
-                let card_st = v.style(style_card(dark))
+                let card_st = v.style(style_calc_card(false, sel == 0u64, dark))
                 let swatch_st = v.style(ui.Style.plain().with_bg(ui.Color.srgb(cp.r, cp.g, cp.b, 1.0)).with_radius(10.0).with_border(1.0, col_border(dark)))
-                v.row("color_card", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, style: card_st }) { mut v =>
+                v.row_at("lr", 0u64, ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, justify: .SpaceBetween, style: card_st }) { mut v =>
+                    v.on_click(Msg.ActivateRow { index: 0u64 })
                     v.row("cc_left", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
                         v.row("cc_sw", ui.Box { w: ui.Sizing.fixed(40.0), h: ui.Sizing.fixed(40.0), style: swatch_st }) { mut _v => }
                         v.col("cc_info", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
@@ -467,110 +506,83 @@ priv fn draw_launcher_body(
 
             // Next Meeting Card on empty query if a meeting link is upcoming
             if s.palette.query.trim().is_empty() {
-                if s.calendar.next_meeting() is .Some(ev) && !ev.meeting_url.is_empty() {
+                if s.calendar.next_meeting() is .Some(ev) {
                     v.row("meeting_card", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: v.style(style_card(dark)) }) { mut v =>
                         v.row("mc_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                            draw_icon_tile(mut v, "mc_ic", "video.fill", core.IconTint.Red)
+                            command_symbol(mut v, "mc_ic", "video", false, dark)
                             v.col("mc_t", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
-                                v.text("mct", ev.title, title_st)
-                                v.text("mcs", "${ev.start_label}  ·  ${ev.calendar_name}", sub_st)
+                                v.text("mct", fit_text(mut v, preview_line(ev.title, 120u64), 460.0, 14.0), title_st)
+                                v.text("mcs", fit_text(mut v, "${ev.start_label}  ·  ${ev.calendar_name}", 460.0, 13.0), sub_st)
                             }
                         }
-                        v.button_styled("mc_join", "Join Meeting", v.style(style_primary_btn()), Msg.Activate)
+                        v.button_styled("mc_join", "Join Meeting", v.style(style_primary_btn()), Msg.JoinMeeting { url: ev.meeting_url.clone() })
                     }
                 }
             }
 
-            let fallback_ranked: Vec<core.RankedEntry> = if s.ranked_cache_valid { [] } else { launcher_rows(s) }
-            let ranked_len = if s.ranked_cache_valid { s.ranked_cache.len() } else { fallback_ranked.len() }
-            let file_hits = launcher_file_hits(s)
-            let total = ranked_len + file_hits.len()
-            if total == 0u64 {
-                v.text("empty_l", "No matching apps, commands, or files.", sub_st)
+            if rows.is_empty() {
+                v.text("empty_l", "Search for an app, a command, or a file.", sub_st)
                 return
             }
 
-            let sel = s.palette.clamped_selection(total)
             let row_st = v.style(style_row(false, dark))
             let sel_st = v.style(style_row(true, dark))
             let last_sec = ""
-
-            // Sliding render window (up to 28 rows around `sel`) avoids rasterizing 100+ offscreen app icons on frame 1
-            let win_size: u64 = 28u64
-            let win_start: u64 = if ranked_len <= win_size || sel < 20u64 {
-                0u64
-            } else if sel >= ranked_len {
-                ranked_len - win_size
-            } else {
-                let centered = sel - 14u64
-                if centered + win_size > ranked_len { ranked_len - win_size } else { centered }
-            }
-            let win_end: u64 = if win_start + win_size > ranked_len { ranked_len } else { win_start + win_size }
-
-            for i in win_start..win_end {
-                let row = if s.ranked_cache_valid { s.ranked_cache[i] } else { fallback_ranked[i] }
+            // The renderer culls icons outside the clip. Keep the full scroll range for trackpads.
+            for i in 0u64..rows.len() {
+                let row = rows[i]
+                if row.entry.kind == core.EntryKind.Calculation || row.entry.kind == core.EntryKind.Color { continue }
                 if row.section != last_sec {
                     last_sec = row.section.clone()
-                    v.row_at("sec", i, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(2.0, 5.0) }) { mut v =>
+                    v.row_at("sec", i, ui.Box { w: .Fill, h: ui.Sizing.fixed(24.0), align: .Center, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
                         v.text("sh", row.section, sec_st)
                     }
                 }
                 let st = if i == sel { sel_st } else { row_st }
                 let kind_lbl = core.entry_kind_label(row.entry.kind)
-                v.row_at("lr", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                let app_hk = core.hotkey_display(s.settings.hotkey_for_entry(row.entry.id))
+                let alias = fit_text(mut v, row.alias_chip, 78.0, 11.5)
+                let accessory = 104.0 + v.measure_text(kind_lbl, ui.Font.sized(12.0, 0u8))
+                    + (if row.favorite_slot.is_some() { 40.0 } else { 0.0 })
+                    + (if alias.is_empty() { 0.0 } else { v.measure_text(alias, ui.Font.sized(11.5, 0u8)) + 18.0 })
+                    + (if app_hk.is_empty() { 0.0 } else { v.measure_text(app_hk, ui.Font.sized(11.5, 0u8)) + 18.0 })
+                let available = PALETTE_WIDTH - 2.0 * PALETTE_BORDER - accessory
+                let name = fit_text(mut v, row.entry.name, available, 14.0)
+                v.row_at("lr", i, ui.Box { w: .Fill, h: ui.Sizing.fixed(38.0), justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
                     v.on_click(Msg.ActivateRow { index: i })
-                    v.row("lrl", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                        draw_entry_icon(mut v, "ic", row.entry)
-                        v.col("lrt", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
-                            v.text("t", row.entry.name, title_st)
-                            if !row.entry.subtitle.is_empty() && row.entry.kind != core.EntryKind.Application {
-                                v.text("s", row.entry.subtitle, trail_st)
+                    v.describe(if i == sel { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, row.entry.name)
+                    v.row("lrl", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        draw_entry_icon(mut v, "ic", row.entry, i == sel, dark)
+                        v.text("t", name, title_st)
+                        if !row.entry.subtitle.is_empty() && row.entry.kind != core.EntryKind.Application
+                            && row.entry.kind != core.EntryKind.Fallback && row.entry.kind != core.EntryKind.Snippet
+                            && (row.entry.kind != core.EntryKind.Command || !s.palette.query.is_empty()) {
+                            let remaining = available - v.measure_text(name, ui.Font.sized(14.0, 0u8)) - 10.0
+                            if remaining > 60.0 {
+                                let detail = fit_text(mut v, row.entry.subtitle, remaining, 12.0)
+                                v.text("s", detail, trail_st)
                             }
                         }
                     }
-                    v.row("lrr", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        let app_hk = s.settings.hotkey_for_entry(row.entry.id)
+                    v.row("lrr", ui.Box { w: .Hug, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
                         if !app_hk.is_empty() {
                             draw_keycap(mut v, "ahk", app_hk, dark)
                         }
-                        if !row.alias_chip.is_empty() {
-                            draw_keycap(mut v, "al", row.alias_chip, dark)
+                        if !alias.is_empty() {
+                            draw_keycap(mut v, "al", alias, dark)
                         }
                         if row.favorite_slot is .Some(slot) {
-                            draw_keycap(mut v, "fs", "Cmd+${slot.to_u64()}", dark)
+                            draw_keycap(mut v, "fs", "⌘${slot.to_u64()}", dark)
                         }
-                        v.text("k", kind_lbl, trail_st)
+                        if row.entry.command == .Some(core.CommandID.QuickAI) && row.entry.kind == core.EntryKind.Fallback {
+                            draw_keycap(mut v, "tab", "Tab", dark)
+                        } else if row.entry.kind != core.EntryKind.Fallback {
+                            v.text("k", kind_lbl, trail_st)
+                        }
                     }
                 }
             }
 
-            if win_end < ranked_len {
-                v.row("more_rows", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(10.0, 6.0) }) { mut v =>
-                    v.text("mr_t", "Showing ${win_start + 1u64}-${win_end} of ${ranked_len} results — keep pressing Down or type to filter", trail_st)
-                }
-            }
-
-            if !file_hits.is_empty() {
-                v.row("sec_files", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(2.0, 5.0) }) { mut v =>
-                    v.text("shf", "Files", sec_st)
-                }
-                for j in 0u64..file_hits.len() {
-                    let idx = ranked_len + j
-                    let f = file_hits[j]
-                    let st = if idx == sel { sel_st } else { row_st }
-                    v.row_at("lf", j, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
-                        v.on_click(Msg.ActivateRow { index: idx })
-                        v.row("lfl", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                            draw_file_icon(mut v, "fic", f.path)
-                            v.col("lft", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
-                                v.text("t", f.name, title_st)
-                                v.text("s", f.path, trail_st)
-                            }
-                        }
-                        v.text("k", if f.is_dir { "Folder" } else { "File" }, trail_st)
-                    }
-                }
-            }
         }
     }
 }
@@ -583,14 +595,14 @@ priv fn draw_popover_menu_overlay(
     trail_st: ui.StyleId,
 ) {
     let align_h = if s.open_menu == OpenMenu.AppMenu { ui.Justify.Start } else { ui.Justify.End }
-    let scrim_st = v.style(ui.Style.plain().with_bg(ui.Color.srgb(0u8, 0u8, 0u8, 0.25)))
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.22)) })
     v.col(
         "menu_backdrop",
         ui.Box {
             w: .Fill
             h: .Fill
             justify: .End
-            pad: ui.Insets.xy(12.0, 52.0)
+            pad: ui.Insets.xy(9.0, 47.0)
             style: scrim_st
         },
     ) { mut v =>
@@ -599,39 +611,83 @@ priv fn draw_popover_menu_overlay(
             v.col(
                 "menu_card",
                 ui.Box {
-                    w: ui.Sizing.fixed(300.0)
+                    w: ui.Sizing.fixed(320.0)
                     h: .Hug
-                    gap: 4.0
+                    gap: 6.0
                     style: v.style(style_popover_panel(dark))
                 },
             ) { mut v =>
-                let items = active_menu_items(s)
-                let row_st = v.style(style_row(false, dark))
-                let sel_st = v.style(style_row(true, dark))
-                let red_st = v.style(ui.Style.plain().with_color(col_red()).with_font(ui.Font.sized(13.0, 0u8)))
-
-                if items.is_empty() {
-                    v.text("menu_none", "No matching actions", trail_st)
+                v.describe_dialog()
+                bind_global_hotkeys(mut v, s)
+                v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, Msg.Quit)
+                v.key(.Escape, ui.Mods {}, Msg.BackOrClear)
+                v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.CloseMenu)
+                v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, Msg.Dismiss)
+                let red_st = v.style(ui.Style.plain().with_color(col_destructive(dark)).with_font(ui.Font.sized(13.0, 0u8)))
+                let edit = editing_binding(s)
+                let alias = s.open_menu == OpenMenu.SetAlias
+                if edit {
+                    v.text("binding", if alias { "Set Alias" } else { "Set Hotkey" }, v.style(style_heading(dark)))
+                    if selected_entry(s) is .Some(entry) { v.text("target", fit_text(mut v, entry.name, 281.0, 14.0), title_st) }
                 } else {
-                    let sel = if s.menu_selection >= items.len() { 0u64 } else { s.menu_selection }
-                    for i in 0u64..items.len() {
-                        let it = items[i]
-                        let st = if i == sel { sel_st } else { row_st }
-                        v.row_at("mi", i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
-                            v.on_click(Msg.RunMenuAction { kind: it.kind })
-                            v.text("lbl", it.title, if it.destructive { red_st } else { title_st })
-                            if !it.shortcut.is_empty() {
-                                draw_keycap(mut v, "sc", it.shortcut, dark)
+                    let items = active_menu_items(s)
+                    let row_st = v.style(style_row(false, dark))
+                    let sel_st = v.style(style_row(true, dark))
+                    if items.is_empty() {
+                        v.text("menu_none", "No matching actions", trail_st)
+                    } else {
+                        let sel = if s.menu_selection >= items.len() { 0u64 } else { s.menu_selection }
+                        let height = std.num.min(items.len(), 9u64).to_f32() * 32.0
+                        v.scroll("menu_scroll", ui.Box { w: .Fill, h: ui.Sizing.fixed(height) }) { mut v =>
+                            v.col("menu_items", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                                for i in 0u64..items.len() {
+                                    let it = items[i]
+                                    let st = if i == sel { sel_st } else { row_st }
+                                    v.row_at("mi", i, ui.Box { w: .Fill, h: ui.Sizing.fixed(32.0), pad: ui.Insets.xy(9.0, 3.0), justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+                                        v.on_click(Msg.RunMenuAction { kind: it.kind })
+                                        v.describe(if i == sel { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, it.title)
+                                        v.row("action", ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
+                                            let ink = if it.destructive { col_destructive(dark) } else if i == sel { col_accent(dark) } else { col_text_tertiary(dark) }
+                                            symbol(mut v, "icon", action_symbol(it.kind), 15.0, ink)
+                                            v.text("lbl", fit_text(mut v, it.title, 205.0, 14.0), if it.destructive { red_st } else { title_st })
+                                        }
+                                        if it.kind == MenuActionKind.PrimaryActivate {
+                                            draw_keycap(mut v, "sc", "↵", dark)
+                                        } else if action_shortcut(it.kind) is .Some(key) {
+                                            draw_keycap(mut v, "sc", key.label, dark)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
+                    for item in items {
+                        if item.kind == MenuActionKind.QuitApp { continue }
+                        if action_shortcut(item.kind) is .Some(key) {
+                            v.key(key.key, key.mods, Msg.RunMenuAction { kind: item.kind })
+                        }
+                    }
                 }
-
-                // Searchable filter field at the bottom of the Action Menu
-                let fld_st = v.style(style_form_field(dark))
-                let spec = ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(30.0), style: fld_st }
-                v.field("menu_filter", "Search actions...", s.menu_query, spec) { move text =>
-                    Msg.MenuQueryChanged { text: move text }
+                let spec = ui.FieldSpec { w: .Fill, h: ui.Sizing.fixed(32.0), style: v.style(style_form_field(dark)) }
+                let placeholder = if alias { "Short name" } else if edit { "S or Hyper+S" } else { "Search actions…" }
+                v.field("menu_filter", placeholder, s.menu_query, spec) { move text => Msg.MenuQueryChanged { text: move text } }
+                v.on_key(.Escape, ui.Mods {}, Msg.BackOrClear)
+                v.on_key(.Enter, ui.Mods {}, Msg.Activate)
+                if !edit {
+                    v.on_key(.Up, ui.Mods {}, Msg.MoveUp)
+                    v.on_key(.Down, ui.Mods {}, Msg.MoveDown)
+                    v.on_key(.Char { ch: 'p' }, ui.Mods { ctrl: true }, Msg.MoveUp)
+                    v.on_key(.Char { ch: 'n' }, ui.Mods { ctrl: true }, Msg.MoveDown)
+                } else {
+                    if !s.menu_error.is_empty() {
+                        v.text_box("error", s.menu_error, .Fill, .Hug, red_st)
+                    } else {
+                        v.text("remove_hint", "Leave empty to remove.", trail_st)
+                    }
+                    v.row("edit_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                        v.button_styled("cancel", "Cancel", v.style(style_secondary_btn(dark)), Msg.BackOrClear)
+                        v.button_styled("save", "Save  ↵", v.style(style_primary_btn()), Msg.Activate)
+                    }
                 }
             }
         }
@@ -640,12 +696,13 @@ priv fn draw_popover_menu_overlay(
 
 priv fn draw_confirm_dialog_overlay(
     mut v: ui.View<Msg>,
+    s: BloodcastApp,
     dlg: ConfirmDialog,
     dark: bool,
-    title_st: ui.StyleId,
-    sub_st: ui.StyleId,
+    win: WinId,
 ) {
-    v.col("dlg_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style.plain().with_bg(col_scrim())) }) { mut v =>
+    let sub_st = v.style(style_subtitle(dark))
+    v.col("dlg_backdrop", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(col_scrim()) }) }) { mut v =>
         v.col(
             "dlg_card",
             ui.Box {
@@ -656,11 +713,16 @@ priv fn draw_confirm_dialog_overlay(
                 style: v.style(style_dialog_panel(dark))
             },
         ) { mut v =>
-            v.text("dlg_title", dlg.title, v.style(style_heading(dark)))
-            v.text("dlg_msg", dlg.message, sub_st)
+            v.describe_dialog()
+            if win == WinId.Palette { bind_global_hotkeys(mut v, s) }
+            v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, Msg.Quit)
+            v.key(.Escape, ui.Mods {}, Msg.RespondToDialog { win, accept: false })
+            v.key(.Enter, ui.Mods { cmd: true }, Msg.RespondToDialog { win, accept: true })
+            v.text_box("dlg_title", dlg.title, .Fill, .Hug, v.style(style_heading(dark)))
+            v.text_box("dlg_msg", dlg.message, .Fill, .Hug, sub_st)
             v.row("dlg_btns", ui.Box { w: .Fill, h: .Hug, gap: 10.0, justify: .Center }) { mut v =>
-                v.button_styled("dlg_cancel", "Cancel (Esc)", v.style(style_secondary_btn(dark)), Msg.ConfirmCancel)
-                v.button_styled("dlg_ok", dlg.confirm_label, v.style(style_destructive_btn()), Msg.ConfirmAccept)
+                v.button_styled("dlg_cancel", "Cancel (Esc)", v.style(style_secondary_btn(dark)), Msg.RespondToDialog { win, accept: false })
+                v.button_styled("dlg_ok", "${dlg.confirm_label}  ⌘↵", v.style(style_destructive_btn()), Msg.RespondToDialog { win, accept: true })
             }
         }
     }

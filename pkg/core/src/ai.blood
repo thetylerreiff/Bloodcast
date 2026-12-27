@@ -135,9 +135,7 @@ pub fn AiChatStore.start_conversation(mut store: AiChatStore, title: str, model:
         messages: []
         updated_epoch_s: now_epoch_s
     })
-    for c in store.conversations {
-        next_list.push(clone_conversation(c))
-    }
+    next_list.append_move(std.mem.take(mut store.conversations))
     store.conversations = move next_list
     store.active_id = .Some(id)
     id
@@ -159,6 +157,13 @@ pub fn AiChatStore.append_message(mut store: AiChatStore, conv_id: u64, role: Ch
     }
 }
 
+pub fn AiChatStore.conversation_view(store: AiChatStore, id: u64) -> Option<view ChatConversation> {
+    for i in 0u64..store.conversations.len() {
+        if store.conversations[i].id == id { return store.conversations.get_view(i) }
+    }
+    .None
+}
+
 pub fn AiChatStore.active_conversation(store: AiChatStore) -> Option<ChatConversation> {
     let .Some(aid) = store.active_id else {
         if store.conversations.is_empty() {
@@ -176,10 +181,9 @@ pub fn AiChatStore.active_conversation(store: AiChatStore) -> Option<ChatConvers
 
 pub fn AiChatStore.delete_conversation(mut store: AiChatStore, conv_id: u64) {
     let kept: Vec<ChatConversation> = []
-    for c in store.conversations {
-        if c.id != conv_id {
-            kept.push(clone_conversation(c))
-        }
+    let previous = std.mem.take(mut store.conversations)
+    for c in move previous {
+        if c.id != conv_id { kept.push(move c) }
     }
     store.conversations = move kept
     if store.active_id == .Some(conv_id) {
